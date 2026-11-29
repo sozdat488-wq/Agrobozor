@@ -1,0 +1,182 @@
+{
+  "entities": {
+    "Product": {
+      "title": "AgroProduct",
+      "description": "Agricultural and veterinary marketplace catalog item",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Product display name" },
+        "shortSpec": { "type": "string", "description": "Concise specification line" },
+        "categoryId": { "type": "string", "description": "Category key (seeds, fertilizers, veterinary, tools, irrigation, saplings)" },
+        "priceSum": { "type": "integer", "description": "Current price in UZS" },
+        "oldPriceSum": { "type": "integer", "description": "Optional pre-discount price in UZS" },
+        "rating": { "type": "number", "description": "Average rating 0..5" },
+        "reviewCount": { "type": "integer", "description": "Number of customer reviews" },
+        "stockCount": { "type": "integer", "description": "Available inventory units" },
+        "sellerName": { "type": "string", "description": "Merchant name" },
+        "unitLabel": { "type": "string", "description": "Packaging or unit description" },
+        "origin": { "type": "string", "description": "Country or region of origin" },
+        "season": { "type": "string", "description": "Recommended season" },
+        "description": { "type": "string", "description": "Detailed product description" },
+        "usageTips": { "type": "string", "description": "Usage or dosage guidance" },
+        "badge": { "type": "string", "description": "Optional highlight badge label" },
+        "visualStyle": { "type": "string", "description": "3D canvas visual style identifier" },
+        "flashDeal": { "type": "boolean", "description": "Whether item is featured in flash deals" },
+        "published": { "type": "boolean", "description": "Catalog visibility flag" },
+        "createdBy": { "type": "string", "description": "Admin UID who created the record" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "name",
+        "shortSpec",
+        "categoryId",
+        "priceSum",
+        "rating",
+        "reviewCount",
+        "stockCount",
+        "sellerName",
+        "unitLabel",
+        "origin",
+        "season",
+        "description",
+        "usageTips",
+        "visualStyle",
+        "flashDeal",
+        "published",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated customer profile and delivery address (PII)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching path userId" },
+        "fullName": { "type": "string", "description": "Full display name" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "region": { "type": "string", "description": "Delivery region" },
+        "address": { "type": "string", "description": "Detailed delivery street address" },
+        "farmType": { "type": "string", "description": "Agricultural or veterinary farm specialization" },
+        "bonusPoints": { "type": "integer", "description": "Loyalty cashback balance" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "phone",
+        "region",
+        "address",
+        "farmType",
+        "bonusPoints",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CartItem": {
+      "title": "CartItem",
+      "description": "User-scoped shopping cart entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "productId": { "type": "string", "description": "Referenced catalog product ID" },
+        "quantity": { "type": "integer", "description": "Positive item quantity" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "productId", "quantity", "createdAt", "updatedAt"]
+    },
+    "FavoriteItem": {
+      "title": "FavoriteItem",
+      "description": "User-scoped wishlist favorite entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "productId": { "type": "string", "description": "Referenced catalog product ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" }
+      },
+      "required": ["userId", "productId", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order tracked by buyer and director",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Buyer Firebase Auth UID" },
+        "orderNumber": { "type": "string", "description": "Human-readable order code e.g. AV-123456" },
+        "itemsSummary": { "type": "string", "description": "Ordered items summary string" },
+        "itemCount": { "type": "integer", "description": "Total unit count" },
+        "totalSum": { "type": "integer", "description": "Final order amount in UZS" },
+        "deliveryAddress": { "type": "string", "description": "Delivery address" },
+        "paymentMethod": { "type": "string", "description": "Selected payment method" },
+        "status": { "type": "string", "description": "Fulfillment status" },
+        "customerName": { "type": "string", "description": "Buyer name snapshot" },
+        "customerPhone": { "type": "string", "description": "Buyer phone snapshot" },
+        "gpsLocation": { "type": "string", "description": "Exact GPS coordinates captured at checkout" },
+        "nasiya": { "type": "boolean", "description": "Whether order uses 0% interest Nasiya" },
+        "nasiyaFullName": { "type": "string", "description": "Full F.I.Sh. required for Nasiya orders" },
+        "nasiyaPhone": { "type": "string", "description": "Verified working phone for Nasiya orders" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "userId",
+        "orderNumber",
+        "itemsSummary",
+        "itemCount",
+        "totalSum",
+        "deliveryAddress",
+        "paymentMethod",
+        "status",
+        "customerName",
+        "customerPhone",
+        "gpsLocation",
+        "nasiya",
+        "nasiyaFullName",
+        "nasiyaPhone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Director / Admin authorization document keyed by UID",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Admin UID" },
+        "grantedBy": { "type": "string", "description": "Bootstrapped admin UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Shared AgroVetBozor catalog products managed by Directors"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private customer profile and delivery details"
+    },
+    "/users/{userId}/cart/{productId}": {
+      "schema": { "$ref": "#/entities/CartItem" },
+      "description": "User-scoped shopping cart items"
+    },
+    "/users/{userId}/favorites/{productId}": {
+      "schema": { "$ref": "#/entities/FavoriteItem" },
+      "description": "User-scoped saved favorite products"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders isolated per userId and accessible to Directors"
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Explicit Admin/Director role registry"
+    }
+  }
+}

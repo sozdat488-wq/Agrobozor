@@ -1,19 +1,33 @@
 package com.example
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,52 +52,291 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.local.AgroDatabase
+import com.example.data.local.AgroRepository
+import com.example.data.local.AppConfigEntity
+import com.example.data.remote.FirestoreRepository
+import com.example.ui.auth.attemptAutoSignIn
+import com.example.ui.auth.authStateFlow
+import com.example.ui.auth.signOutFirebase
 import com.example.ui.screens.CartScreen
 import com.example.ui.screens.CatalogScreen
 import com.example.ui.screens.CheckoutOverlay
+import com.example.ui.screens.DirectorPanelOverlay
 import com.example.ui.screens.EditProfileOverlay
 import com.example.ui.screens.FavoritesOverlay
+import com.example.ui.screens.GoogleAuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OrderSuccessOverlay
 import com.example.ui.screens.OrdersHistoryOverlay
 import com.example.ui.screens.ProductDetailOverlay
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RegionPickerOverlay
+import com.example.ui.screens.TelegramStyleOnboardingScreen
 import com.example.ui.theme.AgroBozorTheme
 import com.example.ui.viewmodel.AgroOverlay
+import com.example.ui.viewmodel.AgroUiState
 import com.example.ui.viewmodel.AgroViewModel
 import com.example.ui.viewmodel.MainTab
 import com.example.ui.viewmodel.ThemeMode
+import com.example.util.AgroNotificationHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val viewModel: AgroViewModel = viewModel()
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val dao = remember(context) { AgroDatabase.getInstance(context.applicationContext).agroDao() }
+            val localRepo = remember(dao) { AgroRepository(dao) }
+            val config by localRepo.observeConfig().collectAsStateWithLifecycle(initialValue = null)
+            val currentUser by remember { Firebase.auth.authStateFlow() }
+                .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
-            val useDarkTheme = when (uiState.themeMode) {
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
+            val credentialManager = remember(context) { CredentialManager.create(context) }
+
+            LaunchedEffect(Unit) {
+                localRepo.ensureDefaults()
+                if (Firebase.auth.currentUser == null) {
+                    attemptAutoSignIn(
+                        context = context,
+                        credentialManager = credentialManager,
+                        onAuthSuccess = {},
+                        onUnauthenticated = {},
+                        scope = scope
+                    )
+                }
             }
 
-            AgroBozorTheme(darkTheme = useDarkTheme) {
-                AgroBozorApp(
-                    viewModel = viewModel,
-                    uiState = uiState
-                )
+            AgroBozorTheme(darkTheme = isSystemInDarkTheme()) {
+                val loadedConfig = config
+                when {
+                    loadedConfig == null -> {
+                        Box(modifier = Modifier.fillMaxSize())
+                    }
+
+                    !loadedConfig.onboardingDone -> {
+                        TelegramStyleOnboardingScreen(
+                            onFinish = {
+                                scope.launch { localRepo.markOnboardingDone() }
+                            }
+                        )
+                    }
+
+                    currentUser == null -> {
+                        GoogleAuthScreen(
+                            onAuthSuccess = {},
+                            onShowOnboarding = {
+                                scope.launch {
+                                    val cur = localRepo.getConfig()
+                                    dao.upsertConfig(cur.copy(onboardingDone = false))
+                                }
+                            }
+                        )
+                    }
+
+                    else -> {
+                        val user = currentUser!!
+                        key(user.uid) {
+                            val appContext = context.applicationContext
+                            val viewModel: AgroViewModel = viewModel(
+                                key = user.uid,
+                                factory = viewModelFactory {
+                                    initializer {
+                                        val app = checkNotNull(this[APPLICATION_KEY]) {
+                                            "APPLICATION_KEY missing from CreationExtras"
+                                        }
+                                        val databaseId = app.getString(R.string.firestore_database_id)
+                                        val db = FirebaseFirestore.getInstance(databaseId)
+                                        val fsRepo = FirestoreRepository(db)
+                                        val resolver: suspend (Double, Double) -> Pair<String, String> = { lat, lon ->
+                                            resolveCoordinatesToAddress(appContext, lat, lon)
+                                        }
+                                        AgroViewModel(
+                                            repository = localRepo,
+                                            firestoreRepository = fsRepo,
+                                            addressResolver = resolver,
+                                            currentUser = user,
+                                            orderStatusNotifier = { uid, orders ->
+                                                AgroNotificationHelper.processOrderStatusChanges(appContext, uid, orders)
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+                            val useDarkTheme = when (uiState.themeMode) {
+                                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                                ThemeMode.LIGHT -> false
+                                ThemeMode.DARK -> true
+                            }
+
+                            AgroBozorTheme(darkTheme = useDarkTheme) {
+                                LocationAndNotificationPermissionGate(
+                                    alreadyAsked = uiState.config.locationPermissionAsked,
+                                    onAsked = viewModel::markLocationPermissionAsked,
+                                    onLocationResolved = viewModel::updateLocationFromCoordinates
+                                )
+                                AgroVetBozorApp(
+                                    viewModel = viewModel,
+                                    uiState = uiState,
+                                    onLogout = {
+                                        signOutFirebase(
+                                            credentialManager = credentialManager,
+                                            scope = scope
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+private suspend fun resolveCoordinatesToAddress(
+    context: Context,
+    latitude: Double,
+    longitude: Double
+): Pair<String, String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val geocoder = Geocoder(context, Locale("uz"))
+        @Suppress("DEPRECATION")
+        val list = geocoder.getFromLocation(latitude, longitude, 1)
+        val addr = list?.firstOrNull()
+        if (addr != null) {
+            val city = addr.locality ?: addr.subAdminArea ?: addr.adminArea ?: "O'zbekiston"
+            val street = addr.getAddressLine(0)
+                ?: "$city (${String.format(Locale.US, "%.4f, %.4f", latitude, longitude)})"
+            city to street
+        } else {
+            val coords = String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
+            "GPS aniqlandi" to "Koordinatalar: $coords"
+        }
+    }.getOrElse {
+        val coords = String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
+        "GPS aniqlandi" to "Koordinatalar: $coords"
+    }
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+private fun LocationAndNotificationPermissionGate(
+    alreadyAsked: Boolean,
+    onAsked: () -> Unit,
+    onLocationResolved: (Double, Double) -> Unit
+) {
+    val context = LocalContext.current
+
+    fun readBestLastLocation() {
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        var best: Location? = null
+        for (provider in providers) {
+            if (manager.isProviderEnabled(provider)) {
+                val loc = runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+                if (loc != null && (best == null || loc.accuracy < best.accuracy)) {
+                    best = loc
+                }
+            }
+        }
+        if (best != null) {
+            onLocationResolved(best.latitude, best.longitude)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val activeProvider = providers.firstOrNull { manager.isProviderEnabled(it) } ?: return
+            runCatching {
+                manager.getCurrentLocation(
+                    activeProvider,
+                    CancellationSignal(),
+                    context.mainExecutor
+                ) { loc ->
+                    if (loc != null) {
+                        onLocationResolved(loc.latitude, loc.longitude)
+                    }
+                }
+            }
+        }
+    }
+
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        onAsked()
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            readBestLastLocation()
+        }
+    }
+
+    LaunchedEffect(alreadyAsked) {
+        AgroNotificationHelper.ensureChannel(context)
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasNotif = AgroNotificationHelper.hasNotificationPermission(context)
+
+        if (hasFine || hasCoarse) {
+            readBestLastLocation()
+        }
+
+        val prefs = context.getSharedPreferences("agro_perm_prefs", Context.MODE_PRIVATE)
+        val notifAsked = prefs.getBoolean("notif_perm_asked", false)
+
+        val toRequest = buildList {
+            if (!hasFine && !hasCoarse && !alreadyAsked) {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            if (!hasNotif && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifAsked) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (toRequest.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                Manifest.permission.POST_NOTIFICATIONS in toRequest
+            ) {
+                prefs.edit().putBoolean("notif_perm_asked", true).apply()
+            }
+            launcher.launch(toRequest.toTypedArray())
         }
     }
 }
@@ -104,9 +357,10 @@ private val navItems = listOf(
 )
 
 @Composable
-private fun AgroBozorApp(
+private fun AgroVetBozorApp(
     viewModel: AgroViewModel,
-    uiState: com.example.ui.viewmodel.AgroUiState
+    uiState: AgroUiState,
+    onLogout: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -158,88 +412,145 @@ private fun AgroBozorApp(
                     }
                 }
             ) { innerPadding ->
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    if (useNavigationRail && uiState.overlay == AgroOverlay.None) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface
+                    if (uiState.orderCancelledBanner != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            navItems.forEach { item ->
-                                val selected = uiState.activeTab == item.tab
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(item.tab) },
-                                    icon = {
-                                        NavIconWithBadge(
-                                            item = item,
-                                            selected = selected,
-                                            cartCount = uiState.totalCartCount
-                                        )
-                                    },
-                                    label = { Text(item.label) },
-                                    modifier = Modifier.testTag(item.testTag)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = uiState.orderCancelledBanner,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                TextButton(onClick = viewModel::dismissOrderCancelledBanner) {
+                                    Text("Tushunarli")
+                                }
                             }
                         }
                     }
 
-                    AnimatedContent(
-                        targetState = uiState.activeTab,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "main_tab_content",
-                        modifier = Modifier.weight(1f)
-                    ) { tab ->
-                        when (tab) {
-                            MainTab.HOME -> HomeScreen(
-                                uiState = uiState,
-                                onRegionClick = viewModel::openRegionPicker,
-                                onSearchClick = viewModel::openCatalogSearch,
-                                onSelectCategory = { viewModel.selectCategory(it) },
-                                onOpenCatalogWithCategory = { viewModel.selectCategory(it, openCatalog = true) },
-                                onProductClick = viewModel::openProductDetail,
-                                onAddToCart = { viewModel.addToCart(it, 1) },
-                                onIncrementCart = { viewModel.addToCart(it, 1) },
-                                onDecrementCart = { viewModel.addToCart(it, -1) },
-                                onToggleFavorite = viewModel::toggleFavorite
-                            )
+                    if (uiState.firestoreError != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = uiState.firestoreError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = viewModel::dismissFirestoreError) {
+                                    Text("Yopish")
+                                }
+                            }
+                        }
+                    }
 
-                            MainTab.CATALOG -> CatalogScreen(
-                                uiState = uiState,
-                                onSearchQueryChange = viewModel::updateSearchQuery,
-                                onSelectCategory = { viewModel.selectCategory(it) },
-                                onSelectSort = viewModel::selectSortOption,
-                                onProductClick = viewModel::openProductDetail,
-                                onAddToCart = { viewModel.addToCart(it, 1) },
-                                onIncrementCart = { viewModel.addToCart(it, 1) },
-                                onDecrementCart = { viewModel.addToCart(it, -1) },
-                                onToggleFavorite = viewModel::toggleFavorite
-                            )
+                    Row(modifier = Modifier.weight(1f)) {
+                        if (useNavigationRail && uiState.overlay == AgroOverlay.None) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ) {
+                                navItems.forEach { item ->
+                                    val selected = uiState.activeTab == item.tab
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { viewModel.selectTab(item.tab) },
+                                        icon = {
+                                            NavIconWithBadge(
+                                                item = item,
+                                                selected = selected,
+                                                cartCount = uiState.totalCartCount
+                                            )
+                                        },
+                                        label = { Text(item.label) },
+                                        modifier = Modifier.testTag(item.testTag)
+                                    )
+                                }
+                            }
+                        }
 
-                            MainTab.CART -> CartScreen(
-                                uiState = uiState,
-                                onProductClick = viewModel::openProductDetail,
-                                onIncrement = { viewModel.addToCart(it, 1) },
-                                onDecrement = { viewModel.addToCart(it, -1) },
-                                onRemove = viewModel::removeFromCart,
-                                onClearCart = viewModel::clearCart,
-                                onPromoInputChange = viewModel::updatePromoInput,
-                                onApplyPromo = viewModel::applyPromoCode,
-                                onClearPromo = viewModel::clearPromoCode,
-                                onGoToCatalog = { viewModel.selectTab(MainTab.CATALOG) },
-                                onCheckoutClick = viewModel::openCheckout
-                            )
+                        AnimatedContent(
+                            targetState = uiState.activeTab,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "main_tab_content",
+                            modifier = Modifier.weight(1f)
+                        ) { tab ->
+                            when (tab) {
+                                MainTab.HOME -> HomeScreen(
+                                    uiState = uiState,
+                                    onRegionClick = viewModel::openRegionPicker,
+                                    onSearchClick = viewModel::openCatalogSearch,
+                                    onSelectCategory = { viewModel.selectCategory(it) },
+                                    onOpenCatalogWithCategory = { viewModel.selectCategory(it, openCatalog = true) },
+                                    onProductClick = viewModel::openProductDetail,
+                                    onAddToCart = { viewModel.addToCart(it, 1) },
+                                    onIncrementCart = { viewModel.addToCart(it, 1) },
+                                    onDecrementCart = { viewModel.addToCart(it, -1) },
+                                    onToggleFavorite = viewModel::toggleFavorite
+                                )
 
-                            MainTab.PROFILE -> ProfileScreen(
-                                uiState = uiState,
-                                onOpenOrders = viewModel::openOrdersHistory,
-                                onOpenFavorites = viewModel::openFavorites,
-                                onOpenEditProfile = viewModel::openEditProfile,
-                                onOpenRegionPicker = viewModel::openRegionPicker,
-                                onSelectTheme = viewModel::setThemeMode
-                            )
+                                MainTab.CATALOG -> CatalogScreen(
+                                    uiState = uiState,
+                                    onSearchQueryChange = viewModel::updateSearchQuery,
+                                    onSelectCategory = { viewModel.selectCategory(it) },
+                                    onSelectSort = viewModel::selectSortOption,
+                                    onProductClick = viewModel::openProductDetail,
+                                    onAddToCart = { viewModel.addToCart(it, 1) },
+                                    onIncrementCart = { viewModel.addToCart(it, 1) },
+                                    onDecrementCart = { viewModel.addToCart(it, -1) },
+                                    onToggleFavorite = viewModel::toggleFavorite
+                                )
+
+                                MainTab.CART -> CartScreen(
+                                    uiState = uiState,
+                                    onProductClick = viewModel::openProductDetail,
+                                    onIncrement = { viewModel.addToCart(it, 1) },
+                                    onDecrement = { viewModel.addToCart(it, -1) },
+                                    onRemove = viewModel::removeFromCart,
+                                    onClearCart = viewModel::clearCart,
+                                    onPromoInputChange = viewModel::updatePromoInput,
+                                    onApplyPromo = viewModel::applyPromoCode,
+                                    onClearPromo = viewModel::clearPromoCode,
+                                    onGoToCatalog = { viewModel.selectTab(MainTab.CATALOG) },
+                                    onCheckoutClick = viewModel::openCheckout
+                                )
+
+                                MainTab.PROFILE -> ProfileScreen(
+                                    uiState = uiState,
+                                    onOpenOrders = viewModel::openOrdersHistory,
+                                    onOpenFavorites = viewModel::openFavorites,
+                                    onOpenEditProfile = viewModel::openEditProfile,
+                                    onOpenRegionPicker = viewModel::openRegionPicker,
+                                    onOpenDirectorPanel = viewModel::openDirectorPanel,
+                                    onSaveServerConfig = viewModel::saveServerConfig,
+                                    onTestServer = viewModel::testServerConnection,
+                                    onLogout = onLogout,
+                                    onSelectTheme = viewModel::setThemeMode
+                                )
+                            }
                         }
                     }
                 }
@@ -261,9 +572,7 @@ private fun AgroBozorApp(
                         onIncrementCart = { viewModel.addToCart(product.id, 1) },
                         onDecrementCart = { viewModel.addToCart(product.id, -1) },
                         onToggleFavorite = { viewModel.toggleFavorite(product.id) },
-                        onGoToCart = {
-                            viewModel.selectTab(MainTab.CART)
-                        }
+                        onGoToCart = { viewModel.selectTab(MainTab.CART) }
                     )
                 }
             }
@@ -271,6 +580,7 @@ private fun AgroBozorApp(
             AgroOverlay.Checkout -> CheckoutOverlay(
                 uiState = uiState,
                 onBack = viewModel::closeOverlay,
+                onLocationResolved = viewModel::updateLocationFromCoordinates,
                 onSubmitOrder = viewModel::submitOrder
             )
 
@@ -306,6 +616,17 @@ private fun AgroBozorApp(
                 currentRegion = uiState.profile.region,
                 onBack = viewModel::closeOverlay,
                 onSelectRegion = viewModel::selectRegion
+            )
+
+            AgroOverlay.DirectorPanel -> DirectorPanelOverlay(
+                uiState = uiState,
+                onBack = viewModel::closeOverlay,
+                onRefresh = viewModel::refreshOnlineData,
+                onSaveProduct = viewModel::adminSaveProduct,
+                onDeleteProduct = viewModel::adminDeleteProduct,
+                onUpdateOrderStatus = viewModel::adminUpdateOrderStatus,
+                onSeedCatalog = viewModel::adminSeedCatalog,
+                onSaveServerConfig = viewModel::saveServerConfig
             )
         }
     }

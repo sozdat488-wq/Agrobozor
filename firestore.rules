@@ -1,0 +1,279 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email == 'sozdat488@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidProduct(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
+        data.shortSpec is string && data.shortSpec.size() >= 1 && data.shortSpec.size() <= 160 &&
+        data.categoryId in ['seeds', 'fertilizers', 'veterinary', 'tools', 'irrigation', 'saplings'] &&
+        data.priceSum is int && data.priceSum > 0 && data.priceSum <= 1000000000 &&
+        (!('oldPriceSum' in data) || (data.oldPriceSum is int && data.oldPriceSum > data.priceSum && data.oldPriceSum <= 1000000000)) &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000 &&
+        data.stockCount is int && data.stockCount >= 0 && data.stockCount <= 1000000 &&
+        data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 100 &&
+        data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 60 &&
+        data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 100 &&
+        data.season is string && data.season.size() >= 1 && data.season.size() <= 100 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 2000 &&
+        data.usageTips is string && data.usageTips.size() >= 1 && data.usageTips.size() <= 1000 &&
+        (!('badge' in data) || (data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 30)) &&
+        data.visualStyle in ['SEEDS_PACK', 'FERTILIZER_BOTTLE', 'TOOLS_SHEARS', 'DRIP_IRRIGATION_3D', 'APPLE_SAPLING_3D', 'AGRO_GREENHOUSE_3D'] &&
+        data.flashDeal is bool &&
+        data.published is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 40 &&
+        data.region is string && data.region.size() >= 1 && data.region.size() <= 120 &&
+        data.address is string && data.address.size() <= 300 &&
+        data.farmType is string && data.farmType.size() >= 1 && data.farmType.size() <= 120 &&
+        data.bonusPoints is int && data.bonusPoints >= 0 && data.bonusPoints <= 100000000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCartItem(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.productId is string && isValidId(data.productId) &&
+        data.quantity is int && data.quantity >= 1 && data.quantity <= 999 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFavoriteItem(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.productId is string && isValidId(data.productId) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidOrder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 40 &&
+        data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000 &&
+        data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 10000 &&
+        data.totalSum is int && data.totalSum > 0 && data.totalSum <= 2000000000 &&
+        data.deliveryAddress is string && data.deliveryAddress.size() >= 2 && data.deliveryAddress.size() <= 400 &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 120 &&
+        data.status in ['Yangi buyurtma', 'Tasdiqlandi', 'Yo\'lda', 'Yetkazildi', 'Bekor qilindi'] &&
+        data.customerName is string && data.customerName.size() <= 120 &&
+        data.customerPhone is string && data.customerPhone.size() <= 40 &&
+        (!('gpsLocation' in data) || (data.gpsLocation is string && data.gpsLocation.size() <= 120)) &&
+        (!('nasiya' in data) || data.nasiya is bool) &&
+        (!('nasiyaFullName' in data) || (data.nasiyaFullName is string && data.nasiyaFullName.size() <= 160)) &&
+        (!('nasiyaPhone' in data) || (data.nasiyaPhone is string && data.nasiyaPhone.size() <= 40)) &&
+        (!('nasiya' in data && data.nasiya == true) ||
+          ('nasiyaFullName' in data && data.nasiyaFullName.size() >= 5 &&
+           'nasiyaPhone' in data && data.nasiyaPhone.size() >= 7)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && (request.auth.uid == adminId || isBootstrappedAdmin());
+      allow list: if false;
+      allow create: if isBootstrappedAdmin() &&
+        isValidId(adminId) &&
+        incoming().keys().hasAll(['userId', 'grantedBy', 'createdAt']) &&
+        incoming().keys().hasOnly(['userId', 'grantedBy', 'createdAt']) &&
+        incoming().userId == adminId &&
+        incoming().grantedBy == request.auth.uid &&
+        isValidTimestamp(incoming().createdAt);
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(adminId);
+    }
+
+    match /products/{productId} {
+      allow get: if isSignedIn() && isValidId(productId) && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && existing().published == true;
+
+      allow create: if isSignedIn() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        isAdmin() &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().keys().hasAll([
+          'name', 'shortSpec', 'categoryId', 'priceSum', 'rating', 'reviewCount',
+          'stockCount', 'sellerName', 'unitLabel', 'origin', 'season', 'description',
+          'usageTips', 'visualStyle', 'flashDeal', 'published', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'name', 'shortSpec', 'categoryId', 'priceSum', 'oldPriceSum', 'rating',
+          'reviewCount', 'stockCount', 'sellerName', 'unitLabel', 'origin', 'season',
+          'description', 'usageTips', 'badge', 'visualStyle', 'flashDeal', 'published',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        isAdmin() &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'shortSpec', 'categoryId', 'priceSum', 'oldPriceSum', 'rating',
+          'reviewCount', 'stockCount', 'sellerName', 'unitLabel', 'origin', 'season',
+          'description', 'usageTips', 'badge', 'visualStyle', 'flashDeal', 'published',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(productId) && isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().keys().hasAll([
+          'userId', 'fullName', 'phone', 'region', 'address', 'farmType',
+          'bonusPoints', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'fullName', 'phone', 'region', 'address', 'farmType',
+          'bonusPoints', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'phone', 'region', 'address', 'farmType', 'bonusPoints', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /cart/{productId} {
+        allow get: if isOwner(userId) && isValidId(productId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(productId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().productId == productId &&
+          isValidCartItem(incoming()) &&
+          incoming().keys().hasAll(['userId', 'productId', 'quantity', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'productId', 'quantity', 'createdAt', 'updatedAt']);
+
+        allow update: if isOwner(userId) &&
+          isValidId(productId) &&
+          isValidCartItem(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().productId == existing().productId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+
+      match /favorites/{productId} {
+        allow get: if isOwner(userId) && isValidId(productId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(productId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().productId == productId &&
+          isValidFavoriteItem(incoming()) &&
+          incoming().keys().hasAll(['userId', 'productId', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'productId', 'createdAt']);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+    }
+
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) &&
+        (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().userId == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(orderId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Yangi buyurtma' &&
+        isValidOrder(incoming()) &&
+        incoming().keys().hasAll([
+          'userId', 'orderNumber', 'itemsSummary', 'itemCount', 'totalSum',
+          'deliveryAddress', 'paymentMethod', 'status', 'customerName',
+          'customerPhone', 'gpsLocation', 'nasiya', 'nasiyaFullName', 'nasiyaPhone',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'orderNumber', 'itemsSummary', 'itemCount', 'totalSum',
+          'deliveryAddress', 'paymentMethod', 'status', 'customerName',
+          'customerPhone', 'gpsLocation', 'nasiya', 'nasiyaFullName', 'nasiyaPhone',
+          'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().createdAt == existing().createdAt && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid &&
+           existing().status == 'Yangi buyurtma' &&
+           incoming().status == 'Bekor qilindi' &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(orderId) && isAdmin();
+    }
+  }
+}

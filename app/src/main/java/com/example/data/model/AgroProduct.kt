@@ -16,6 +16,13 @@ enum class AgroCategory(
         accentColor = Color(0xFF0E7C47),
         softColor = Color(0xFFE6F7EE)
     ),
+    VETERINARY(
+        id = "veterinary",
+        title = "Veterinariya dorilari",
+        shortTitle = "Vet dori",
+        accentColor = Color(0xFF0D9488),
+        softColor = Color(0xFFCCFBF1)
+    ),
     SEEDS(
         id = "seeds",
         title = "Elita urug'lar",
@@ -57,22 +64,32 @@ enum class AgroCategory(
         shortTitle = "Hosil",
         accentColor = Color(0xFFDC2626),
         softColor = Color(0xFFFEE2E2)
-    )
+    );
+
+    companion object {
+        fun fromId(id: String): AgroCategory =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: VETERINARY
+    }
 }
 
-enum class ProductVisualStyle {
-    SEEDS_PACK,
-    FERTILIZER_BOTTLE,
-    TOOLS_SHEARS,
-    HERO_FARM_KIT,
-    DRIP_IRRIGATION_3D,
-    APPLE_SAPLING_3D,
-    SOIL_SENSOR_3D,
-    TOMATO_HARVEST_3D,
-    STRAWBERRY_BOX_3D,
-    NPK_GRANULES_3D,
-    WATERMELON_SEEDS_3D,
-    BRASS_SPRAYER_3D
+enum class ProductVisualStyle(val title: String) {
+    SEEDS_PACK("Urug' paketi 3D"),
+    FERTILIZER_BOTTLE("Flakon / Eliksir 3D"),
+    TOOLS_SHEARS("Agro texnika 3D"),
+    HERO_FARM_KIT("Kombo to'plam 3D"),
+    DRIP_IRRIGATION_3D("Tomchilatib sug'orish 3D"),
+    APPLE_SAPLING_3D("Mevali ko'chat 3D"),
+    SOIL_SENSOR_3D("Aqlli datchik 3D"),
+    TOMATO_HARVEST_3D("Yangi hosil qutisi 3D"),
+    STRAWBERRY_BOX_3D("Qulupnay qutisi 3D"),
+    NPK_GRANULES_3D("Qopdagi o'g'it 3D"),
+    WATERMELON_SEEDS_3D("Poliz mevasi 3D"),
+    BRASS_SPRAYER_3D("Purkagich 3D");
+
+    companion object {
+        fun fromName(name: String): ProductVisualStyle =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: FERTILIZER_BOTTLE
+    }
 }
 
 data class AgroProduct(
@@ -94,7 +111,7 @@ data class AgroProduct(
     val badge: String? = null,
     val visualStyle: ProductVisualStyle,
     val isFlashDeal: Boolean = false,
-    val flashSoldPercent: Float = 0.0f
+    val flashSoldPercent: Float = 0.72f
 ) {
     val discountPercent: Int
         get() = if (oldPriceSum != null && oldPriceSum > priceSum) {

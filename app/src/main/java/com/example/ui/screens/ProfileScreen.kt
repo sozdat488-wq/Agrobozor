@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
@@ -25,7 +26,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Stars
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -33,6 +34,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,7 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.Tactile3DCard
-import com.example.ui.components.formatCompactNumber
+import com.example.ui.theme.AgroCoral
 import com.example.ui.theme.AgroEmerald
 import com.example.ui.theme.AgroEmeraldDark
 import com.example.ui.theme.AgroGold
@@ -58,9 +63,15 @@ fun ProfileScreen(
     onOpenFavorites: () -> Unit,
     onOpenEditProfile: () -> Unit,
     onOpenRegionPicker: () -> Unit,
+    onOpenDirectorPanel: () -> Unit,
+    onSaveServerConfig: (url: String, username: String, phone: String) -> Unit,
+    onTestServer: (String) -> Unit,
+    onLogout: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showServerDialog by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -80,7 +91,7 @@ fun ProfileScreen(
                 )
             }
 
-            // 3D AgroBall Metallic Membership Card
+            // 3D AgroBall Membership Card
             item {
                 Tactile3DCard(
                     cornerRadius = 26.dp,
@@ -128,10 +139,23 @@ fun ProfileScreen(
                                         color = Color.White,
                                         fontWeight = FontWeight.ExtraBold
                                     )
+                                    val tgHandle = uiState.config.telegramUsername
+                                    val contactLine = buildString {
+                                        if (uiState.currentUserEmail.isNotBlank()) {
+                                            append(uiState.currentUserEmail)
+                                            append(" • ")
+                                        }
+                                        if (tgHandle.isNotBlank()) {
+                                            append("@$tgHandle • ")
+                                        }
+                                        append(uiState.profile.phone)
+                                    }
                                     Text(
-                                        text = uiState.profile.phone,
+                                        text = contactLine,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.85f)
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = uiState.profile.farmType,
@@ -153,34 +177,38 @@ fun ProfileScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
+                                        modifier = Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Stars,
+                                            imageVector = Icons.Filled.LocationOn,
                                             contentDescription = null,
                                             tint = AgroGold
                                         )
                                         Column {
                                             Text(
-                                                text = "AgroBall keshbek",
+                                                text = "Do'kon asosiy manzili",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = Color.White.copy(alpha = 0.78f)
                                             )
                                             Text(
-                                                text = "${formatCompactNumber(uiState.profile.bonusPoints)} ball",
-                                                style = MaterialTheme.typography.titleMedium,
+                                                text = "Farg'ona vil., Quvasoy sh., Sufon krugi",
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = Color.White,
-                                                fontWeight = FontWeight.ExtraBold
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = AgroGold
                                     ) {
                                         Text(
-                                            text = "VIP FERMER",
+                                            text = if (uiState.isDirector) "DIREKTOR" else "MIJOZ",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFF281900),
                                             fontWeight = FontWeight.ExtraBold,
@@ -189,6 +217,60 @@ fun ProfileScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Direktor Paneli (Admin foydalanuvchi uchun ko'rinadi)
+            if (uiState.isDirector) {
+                item {
+                    Tactile3DCard(
+                        onClick = onOpenDirectorPanel,
+                        cornerRadius = 20.dp,
+                        elevation = 8.dp,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        borderColor = AgroGold,
+                        modifier = Modifier.testTag("profile_director_panel_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(AgroGold),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = Color(0xFF281900)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Direktor rejimi (Admin panel)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Mahsulot qo'shish, buyurtmalar va statistika",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
                         }
                     }
                 }
@@ -235,7 +317,7 @@ fun ProfileScreen(
                     ProfileMenuTile(
                         icon = Icons.Filled.Favorite,
                         title = "Sevimli mahsulotlar",
-                        subtitle = "Saqlangan urug' va texnikalar",
+                        subtitle = "Saqlangan urug' va vet-dorilar",
                         badgeText = if (uiState.favoriteIds.isNotEmpty()) "${uiState.favoriteIds.size}" else null,
                         onClick = onOpenFavorites,
                         testTag = "profile_favorites_btn"
@@ -255,6 +337,23 @@ fun ProfileScreen(
                         badgeText = null,
                         onClick = onOpenRegionPicker,
                         testTag = "profile_region_btn"
+                    )
+                    ProfileMenuTile(
+                        icon = Icons.Filled.Settings,
+                        title = "Bot va Server sozlamalari",
+                        subtitle = uiState.config.botApiUrl.ifBlank { "Server URL kiritish" },
+                        badgeText = null,
+                        onClick = { showServerDialog = true },
+                        testTag = "profile_server_btn"
+                    )
+                    ProfileMenuTile(
+                        icon = Icons.AutoMirrored.Filled.Logout,
+                        title = "Google hisobdan chiqish",
+                        subtitle = "Tizimdan chiqish va hisobni almashtirish",
+                        badgeText = null,
+                        onClick = onLogout,
+                        tintColor = AgroCoral,
+                        testTag = "profile_logout_btn"
                     )
                 }
             }
@@ -305,6 +404,19 @@ fun ProfileScreen(
             }
         }
     }
+
+    if (showServerDialog) {
+        ServerConfigDialog(
+            config = uiState.config,
+            serverTestMessage = uiState.serverTestMessage,
+            onDismiss = { showServerDialog = false },
+            onTest = onTestServer,
+            onSave = { url, user, phone ->
+                onSaveServerConfig(url, user, phone)
+                showServerDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -351,6 +463,7 @@ private fun ProfileMenuTile(
     subtitle: String,
     badgeText: String?,
     onClick: () -> Unit,
+    tintColor: Color = MaterialTheme.colorScheme.primary,
     testTag: String
 ) {
     Tactile3DCard(
@@ -369,13 +482,13 @@ private fun ProfileMenuTile(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .background(tintColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = tintColor
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))

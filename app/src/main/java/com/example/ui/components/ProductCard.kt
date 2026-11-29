@@ -195,13 +195,13 @@ fun AgroProductCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Uzum-style Installment Pill
+            // 0% Interest-free Nasiya Pill
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = AgroGoldSoft
             ) {
                 Text(
-                    text = "${formatSum(product.monthlyInstallmentSum)}/oyiga",
+                    text = "0% nasiya: ${formatSum(product.monthlyInstallmentSum)}/oy",
                     style = MaterialTheme.typography.labelSmall,
                     color = AgroGoldDark,
                     fontWeight = FontWeight.Bold,

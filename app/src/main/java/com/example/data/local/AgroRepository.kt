@@ -2,11 +2,17 @@ package com.example.data.local
 
 import com.example.data.model.AgroCatalogData
 import com.example.data.model.AgroProduct
+import com.example.data.remote.AgroApiClient
+import com.example.data.remote.BotStats
+import com.example.data.remote.TelegramVerifyResult
 import kotlinx.coroutines.flow.Flow
 
-class AgroRepository(private val dao: AgroDao) {
+class AgroRepository(
+    private val dao: AgroDao,
+    private val api: AgroApiClient = AgroApiClient()
+) {
 
-    val catalogProducts: List<AgroProduct> = AgroCatalogData.products
+    val fallbackCatalog: List<AgroProduct> = AgroCatalogData.products
 
     fun observeCart(): Flow<List<CartItemEntity>> = dao.observeCartItems()
 
@@ -16,7 +22,9 @@ class AgroRepository(private val dao: AgroDao) {
 
     fun observeProfile(): Flow<UserProfileEntity?> = dao.observeProfile()
 
-    suspend fun ensureDefaultProfile() {
+    fun observeConfig(): Flow<AppConfigEntity?> = dao.observeConfig()
+
+    suspend fun ensureDefaults() {
         if (dao.getProfileOnce() == null) {
             dao.upsertProfile(
                 UserProfileEntity(
@@ -24,12 +32,126 @@ class AgroRepository(private val dao: AgroDao) {
                     fullName = "Azizbek Karimov",
                     phone = "+998 90 123 45 67",
                     region = AgroCatalogData.regions.first(),
-                    address = "Bunyodkor shoh ko'chasi, 14-uy",
-                    farmType = "Issiqxona va bog'dorchilik",
-                    bonusPoints = 12_500
+                    address = AgroCatalogData.STORE_BASE_ADDRESS,
+                    farmType = "Issiqxona va chorvachilik",
+                    bonusPoints = 0
                 )
             )
         }
+        if (dao.getConfigOnce() == null) {
+            dao.upsertConfig(AppConfigEntity())
+        }
+    }
+
+    suspend fun getConfig(): AppConfigEntity {
+        ensureDefaults()
+        return dao.getConfigOnce() ?: AppConfigEntity()
+    }
+
+    suspend fun markOnboardingDone() {
+        val current = getConfig()
+        dao.upsertConfig(current.copy(onboardingDone = true))
+    }
+
+    suspend fun saveServerConfig(botApiUrl: String, botUsername: String, adminPhone: String) {
+        val current = getConfig()
+        dao.upsertConfig(
+            current.copy(
+                botApiUrl = botApiUrl.trim(),
+                botUsername = botUsername.trim().removePrefix("@").ifBlank { "AgroVetBozorBot" },
+                adminPhone = adminPhone.trim().ifBlank { "+998 90 123 45 67" }
+            )
+        )
+    }
+
+    suspend fun markLocationPermissionAsked() {
+        val current = getConfig()
+        dao.upsertConfig(current.copy(locationPermissionAsked = true))
+    }
+
+    suspend fun pingServer(url: String): Result<String> = api.ping(url)
+
+    suspend fun verifyTelegramCode(code: String): Result<TelegramVerifyResult> {
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Avval Bot / Server manzilini (URL) kiriting"))
+        }
+        val res = api.verifyCode(cfg.botApiUrl, code)
+        res.onSuccess { auth ->
+            dao.upsertConfig(
+                cfg.copy(
+                    sessionToken = auth.token,
+                    telegramId = auth.telegramId,
+                    telegramUsername = auth.username,
+                    isAdmin = auth.isAdmin
+                )
+            )
+            val existingProfile = dao.getProfileOnce()
+            if (existingProfile != null) {
+                dao.upsertProfile(existingProfile.copy(fullName = auth.fullName))
+            }
+        }
+        return res
+    }
+
+    suspend fun logoutTelegram() {
+        val cfg = getConfig()
+        dao.upsertConfig(
+            cfg.copy(
+                sessionToken = "",
+                telegramId = "",
+                telegramUsername = "",
+                isAdmin = false
+            )
+        )
+    }
+
+    suspend fun fetchRemoteProducts(): Result<List<AgroProduct>> {
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Server URL kiritilmagan"))
+        }
+        return api.fetchProducts(cfg.botApiUrl)
+    }
+
+    suspend fun adminSaveProduct(product: AgroProduct): Result<Unit> {
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
+            return Result.failure(IllegalStateException("Avval serverga Telegram orqali kiring"))
+        }
+        return api.adminSaveProduct(cfg.botApiUrl, cfg.sessionToken, product)
+    }
+
+    suspend fun adminDeleteProduct(productId: String): Result<Unit> {
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
+            return Result.failure(IllegalStateException("Avval serverga Telegram orqali kiring"))
+        }
+        return api.adminDeleteProduct(cfg.botApiUrl, cfg.sessionToken, productId)
+    }
+
+    suspend fun fetchRemoteOrders(): Result<List<OrderEntity>> {
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
+            return Result.failure(IllegalStateException("Avval serverga Telegram orqali kiring"))
+        }
+        return api.fetchOrders(cfg.botApiUrl, cfg.sessionToken)
+    }
+
+    suspend fun adminUpdateOrderStatus(orderNumber: String, status: String): Result<Unit> {
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
+            return Result.failure(IllegalStateException("Avval serverga kiring"))
+        }
+        return api.adminUpdateOrderStatus(cfg.botApiUrl, cfg.sessionToken, orderNumber, status)
+    }
+
+    suspend fun fetchAdminStats(): Result<BotStats> {
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
+            return Result.failure(IllegalStateException("Avval serverga kiring"))
+        }
+        return api.fetchAdminStats(cfg.botApiUrl, cfg.sessionToken)
     }
 
     suspend fun addToCart(productId: String, delta: Int = 1) {
@@ -82,15 +204,20 @@ class AgroRepository(private val dao: AgroDao) {
                 region = region,
                 address = address.trim(),
                 farmType = farmType.trim().ifEmpty { "Tomorqa xo'jaligi" },
-                bonusPoints = existing?.bonusPoints ?: 12_500
+                bonusPoints = 0
             )
         )
     }
 
-    suspend fun updateRegion(region: String) {
-        ensureDefaultProfile()
+    suspend fun updateRegionAndAddress(region: String, address: String? = null) {
+        ensureDefaults()
         val existing = dao.getProfileOnce() ?: return
-        dao.upsertProfile(existing.copy(region = region))
+        dao.upsertProfile(
+            existing.copy(
+                region = region,
+                address = address ?: existing.address
+            )
+        )
     }
 
     suspend fun placeOrder(
@@ -99,25 +226,43 @@ class AgroRepository(private val dao: AgroDao) {
         totalSum: Long,
         deliveryAddress: String,
         paymentMethod: String
-    ): String {
-        val orderNumber = "AG-${(100000..999999).random()}"
-        dao.insertOrder(
-            OrderEntity(
-                orderNumber = orderNumber,
+    ): Result<String> {
+        val cfg = getConfig()
+        val profile = dao.getProfileOnce()
+        val phone = profile?.phone.orEmpty()
+
+        val remoteResult = if (cfg.botApiUrl.isNotBlank() && cfg.sessionToken.isNotBlank()) {
+            api.createOrder(
+                baseUrl = cfg.botApiUrl,
+                token = cfg.sessionToken,
                 itemsSummary = itemsSummary,
                 itemCount = itemCount,
                 totalSum = totalSum,
                 deliveryAddress = deliveryAddress,
                 paymentMethod = paymentMethod,
-                status = "Tasdiqlandi • Tayyorlanmoqda"
+                customerPhone = phone
             )
-        )
-        dao.clearCart()
-        val existing = dao.getProfileOnce()
-        if (existing != null) {
-            val earnedBonus = (totalSum / 500L).toInt().coerceAtLeast(250)
-            dao.upsertProfile(existing.copy(bonusPoints = existing.bonusPoints + earnedBonus))
+        } else {
+            Result.failure(IllegalStateException("Onlayn server ulanmagan"))
         }
-        return orderNumber
+
+        val orderEntity = remoteResult.getOrElse {
+            // Lokal saqlash agar offline/demo rejimda bo'lsa
+            OrderEntity(
+                orderNumber = "AV-${(100000..999999).random()}",
+                itemsSummary = itemsSummary,
+                itemCount = itemCount,
+                totalSum = totalSum,
+                deliveryAddress = deliveryAddress,
+                paymentMethod = paymentMethod,
+                status = "Lokal saqlandi (Server ulanmagan)",
+                customerName = profile?.fullName.orEmpty(),
+                customerPhone = phone
+            )
+        }
+
+        dao.insertOrder(orderEntity)
+        dao.clearCart()
+        return Result.success(orderEntity.orderNumber)
     }
 }

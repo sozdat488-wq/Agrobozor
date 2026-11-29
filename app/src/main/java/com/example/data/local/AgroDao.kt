@@ -49,4 +49,13 @@ interface AgroDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProfile(profile: UserProfileEntity)
+
+    @Query("SELECT * FROM app_config WHERE id = 1 LIMIT 1")
+    fun observeConfig(): Flow<AppConfigEntity?>
+
+    @Query("SELECT * FROM app_config WHERE id = 1 LIMIT 1")
+    suspend fun getConfigOnce(): AppConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConfig(config: AppConfigEntity)
 }

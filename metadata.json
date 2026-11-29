@@ -1,6 +1,6 @@
 {
-  "name": "AgroBozor",
-  "description": "Zamonaviy 3D agro-market: urug'lar, o'g'itlar, ko'chatlar, sug'orish tizimlari va bog'dorchilik texnikalari do'koni",
+  "name": "AgroVetBozor",
+  "description": "Zamonaviy 3D agro-vet onlayn market: Telegram bot orqali kirish, Direktor rejimi, urug'lar, o'g'itlar, vet-dori va texnikalar do'koni",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

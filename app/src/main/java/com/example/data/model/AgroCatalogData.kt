@@ -1,18 +1,41 @@
 package com.example.data.model
 
 object AgroCatalogData {
+    const val STORE_BASE_ADDRESS = "Farg'ona viloyati, Quvasoy shahri, Sufon qishlog'i krugi"
+
     val regions = listOf(
-        "Toshkent sh., Chilonzor",
-        "Toshkent vil., Qibray",
-        "Farg'ona vil., Quva",
-        "Andijon vil., Asaka",
-        "Namangan vil., Chortoq",
-        "Samarqand vil., Urgut",
-        "Buxoro vil., G'ijduvon",
-        "Xorazm vil., Urganch"
+        "Farg'ona viloyati, Quvasoy shahri, Sufon qishlog'i krugi",
+        "Farg'ona viloyati, Quvasoy shahri",
+        "Farg'ona viloyati, Farg'ona shahri",
+        "Farg'ona viloyati, Quva tumani",
+        "Farg'ona viloyati, Marg'ilon shahri",
+        "Andijon viloyati, Asaka tumani",
+        "Namangan viloyati, Chortoq tumani",
+        "Toshkent shahri, Chilonzor"
     )
 
     val products: List<AgroProduct> = listOf(
+        AgroProduct(
+            id = "vet_introvit_pro",
+            name = "Introvit A+D3+E — Chorva va parrandalar uchun vitamin kompleksi",
+            shortSpec = "100 ml flakon • Immunitet va vazn oshiruvchi",
+            category = AgroCategory.VETERINARY,
+            priceSum = 92_000,
+            oldPriceSum = 115_000,
+            rating = 5.0,
+            reviewCount = 184,
+            stockCount = 36,
+            sellerName = "AgroVet Pharma",
+            unitLabel = "100 ml shisha flakon",
+            origin = "Niderlandiya (Interchemie)",
+            season = "Yil davomida",
+            description = "Qoramol, qo'y-echki va parrandalarda immunitetni mustahkamlovchi, mahsuldorlikni oshiruvchi kompleks vitamin.",
+            usageTips = "Veterinar shifokor ko'rsatmasi bo'yicha 100 kg vaznga 2-3 ml miqdorda qo'llaniladi.",
+            badge = "VET HIT",
+            visualStyle = ProductVisualStyle.FERTILIZER_BOTTLE,
+            isFlashDeal = true,
+            flashSoldPercent = 0.78f
+        ),
         AgroProduct(
             id = "agro_tomato_f1",
             name = "Pomidor Pink Paradise F1 — Issiqxona elita urug'i",

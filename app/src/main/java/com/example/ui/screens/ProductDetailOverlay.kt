@@ -394,7 +394,7 @@ fun ProductDetailOverlay(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "AgroBo'lib to'lash",
+                                text = "Nasiya (0% foizsiz)",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = AgroGoldDark,
                                 fontWeight = FontWeight.ExtraBold

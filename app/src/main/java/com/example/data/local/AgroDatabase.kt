@@ -10,9 +10,10 @@ import androidx.room.RoomDatabase
         CartItemEntity::class,
         FavoriteEntity::class,
         OrderEntity::class,
-        UserProfileEntity::class
+        UserProfileEntity::class,
+        AppConfigEntity::class
     ],
-    version = 1,
+    version = 4,
     exportSchema = false
 )
 abstract class AgroDatabase : RoomDatabase() {
@@ -27,8 +28,11 @@ abstract class AgroDatabase : RoomDatabase() {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AgroDatabase::class.java,
-                    "agrobozor_db"
-                ).build().also { INSTANCE = it }
+                    "agrovetbozor_db"
+                )
+                    .fallbackToDestructiveMigration(true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

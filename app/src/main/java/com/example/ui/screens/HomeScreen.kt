@@ -32,11 +32,11 @@ import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Park
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Spa
-import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,7 +66,6 @@ import com.example.data.model.AgroProduct
 import com.example.ui.components.AgroProductCard
 import com.example.ui.components.Product3DVisual
 import com.example.ui.components.Tactile3DCard
-import com.example.ui.components.formatCompactNumber
 import com.example.ui.components.formatSum
 import com.example.ui.theme.AgroCoral
 import com.example.ui.theme.AgroEmerald
@@ -114,11 +113,10 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            // Top Header: Brand, Location Pill, AgroBall Bonus
+            // Top Header: Brand & Location Pill
             item(span = { GridItemSpan(columns) }) {
                 HomeTopHeader(
                     region = uiState.profile.region,
-                    bonusPoints = uiState.profile.bonusPoints,
                     onRegionClick = onRegionClick
                 )
             }
@@ -182,7 +180,7 @@ fun HomeScreen(
             item(span = { GridItemSpan(columns) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Agro bo'limlar",
+                        text = "AgroVet bo'limlar",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -306,99 +304,68 @@ fun HomeScreen(
 @Composable
 private fun HomeTopHeader(
     region: String,
-    bonusPoints: Int,
     onRegionClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(AgroEmerald, AgroEmeraldDark)
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Eco,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Text(
-                    text = "AgroBozor",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onRegionClick)
-                    .padding(vertical = 4.dp, horizontal = 2.dp)
-                    .testTag("region_selector_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.LocationOn,
-                    contentDescription = "Hudud",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = region,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Icon(
-                    imageVector = Icons.Filled.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = AgroGoldSoft,
-            shadowElevation = 2.dp
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(AgroEmerald, AgroEmeraldDark)
+                        )
+                    ),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Stars,
+                    imageVector = Icons.Filled.Eco,
                     contentDescription = null,
-                    tint = AgroGold,
-                    modifier = Modifier.size(17.dp)
-                )
-                Text(
-                    text = "${formatCompactNumber(bonusPoints)} ball",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF78350F),
-                    fontWeight = FontWeight.Bold
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
+            Text(
+                text = "AgroVetBozor",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onRegionClick)
+                .padding(vertical = 4.dp, horizontal = 2.dp)
+                .testTag("region_selector_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.LocationOn,
+                contentDescription = "Hudud",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = region,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(
+                imageVector = Icons.Filled.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -470,13 +437,13 @@ private fun Hero3DBanner(
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Bahorgi Agro\nMega Yarmarka",
+                        text = "AgroVet\nMega Yarmarka",
                         style = MaterialTheme.typography.headlineSmall,
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Elita urug'lar va tomchilatib sug'orishga -40%",
+                        text = "Elita urug'lar, vet dorilar va texnikaga -40%",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.88f)
                     )
@@ -511,6 +478,7 @@ private fun Category3DChip(
 ) {
     val icon: ImageVector = when (category) {
         AgroCategory.ALL -> Icons.Filled.Agriculture
+        AgroCategory.VETERINARY -> Icons.Filled.MedicalServices
         AgroCategory.SEEDS -> Icons.Filled.Spa
         AgroCategory.FERTILIZERS -> Icons.Filled.Science
         AgroCategory.SAPLINGS -> Icons.Filled.Park

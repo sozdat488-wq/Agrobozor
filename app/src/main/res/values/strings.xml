@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AgroBozor</string>
+    <string name="app_name">AgroVetBozor</string>
     <string name="nav_home">Bosh sahifa</string>
     <string name="nav_catalog">Katalog</string>
     <string name="nav_cart">Savat</string>
