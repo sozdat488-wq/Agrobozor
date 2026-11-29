@@ -1,0 +1,6 @@
+{
+  "name": "AgroBozor",
+  "description": "Zamonaviy 3D agro-market: urug'lar, o'g'itlar, ko'chatlar, sug'orish tizimlari va bog'dorchilik texnikalari do'koni",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

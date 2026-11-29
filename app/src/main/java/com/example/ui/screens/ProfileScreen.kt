@@ -1,0 +1,418 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Stars
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.ui.components.Tactile3DCard
+import com.example.ui.components.formatCompactNumber
+import com.example.ui.theme.AgroEmerald
+import com.example.ui.theme.AgroEmeraldDark
+import com.example.ui.theme.AgroGold
+import com.example.ui.viewmodel.AgroUiState
+import com.example.ui.viewmodel.ThemeMode
+
+@Composable
+fun ProfileScreen(
+    uiState: AgroUiState,
+    onOpenOrders: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenEditProfile: () -> Unit,
+    onOpenRegionPicker: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 620.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Text(
+                    text = "Shaxsiy kabinet",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+
+            // 3D AgroBall Metallic Membership Card
+            item {
+                Tactile3DCard(
+                    cornerRadius = 26.dp,
+                    elevation = 12.dp,
+                    borderColor = AgroGold.copy(alpha = 0.4f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        AgroEmeraldDark,
+                                        AgroEmerald,
+                                        Color(0xFF15803D)
+                                    )
+                                )
+                            )
+                            .padding(20.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.2f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Person,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = uiState.profile.fullName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = uiState.profile.phone,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                    Text(
+                                        text = uiState.profile.farmType,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color(0xFFBBF7D0)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.Black.copy(alpha = 0.24f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Stars,
+                                            contentDescription = null,
+                                            tint = AgroGold
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "AgroBall keshbek",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.78f)
+                                            )
+                                            Text(
+                                                text = "${formatCompactNumber(uiState.profile.bonusPoints)} ball",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = AgroGold
+                                    ) {
+                                        Text(
+                                            text = "VIP FERMER",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF281900),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick Stats Row
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ProfileStatCard(
+                        title = "Buyurtmalar",
+                        value = "${uiState.orders.size} ta",
+                        onClick = onOpenOrders,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ProfileStatCard(
+                        title = "Sevimlilar",
+                        value = "${uiState.favoriteIds.size} ta",
+                        onClick = onOpenFavorites,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ProfileStatCard(
+                        title = "Savatda",
+                        value = "${uiState.totalCartCount} ta",
+                        onClick = null,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Menu Options
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ProfileMenuTile(
+                        icon = Icons.Filled.ReceiptLong,
+                        title = "Mening buyurtmalarim",
+                        subtitle = if (uiState.orders.isEmpty()) "Hali buyurtmalar yo'q" else "Oxirgi buyurtma: ${uiState.orders.first().orderNumber}",
+                        badgeText = if (uiState.orders.isNotEmpty()) "${uiState.orders.size}" else null,
+                        onClick = onOpenOrders,
+                        testTag = "profile_orders_btn"
+                    )
+                    ProfileMenuTile(
+                        icon = Icons.Filled.Favorite,
+                        title = "Sevimli mahsulotlar",
+                        subtitle = "Saqlangan urug' va texnikalar",
+                        badgeText = if (uiState.favoriteIds.isNotEmpty()) "${uiState.favoriteIds.size}" else null,
+                        onClick = onOpenFavorites,
+                        testTag = "profile_favorites_btn"
+                    )
+                    ProfileMenuTile(
+                        icon = Icons.Filled.Edit,
+                        title = "Profil va manzilni tahrirlash",
+                        subtitle = uiState.profile.address,
+                        badgeText = null,
+                        onClick = onOpenEditProfile,
+                        testTag = "profile_edit_btn"
+                    )
+                    ProfileMenuTile(
+                        icon = Icons.Filled.LocationOn,
+                        title = "Yetkazib berish hududi",
+                        subtitle = uiState.profile.region,
+                        badgeText = null,
+                        onClick = onOpenRegionPicker,
+                        testTag = "profile_region_btn"
+                    )
+                }
+            }
+
+            // Theme Switcher Card
+            item {
+                Tactile3DCard(cornerRadius = 20.dp, elevation = 4.dp) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DarkMode,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Ilova mavzusi",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemeMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = uiState.themeMode == mode,
+                                    onClick = { onSelectTheme(mode) },
+                                    label = { Text(mode.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileStatCard(
+    title: String,
+    value: String,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Tactile3DCard(
+        onClick = onClick,
+        cornerRadius = 18.dp,
+        elevation = 4.dp,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileMenuTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    badgeText: String?,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Tactile3DCard(
+        onClick = onClick,
+        cornerRadius = 18.dp,
+        elevation = 4.dp,
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (badgeText != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
