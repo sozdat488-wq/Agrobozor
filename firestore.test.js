@@ -320,3 +320,183 @@ test("Orders: buyer creates own order, queries own orders; admin updates status"
     })
   );
 });
+
+test("Multi-vendor sellers: 5% consent required, Director approves, seller edits ONLY own products", async () => {
+  const past = new Date(Date.now() - 5000);
+  const alice = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const admin = adminDb();
+
+  // Official product created by admin
+  await assertSucceeds(
+    admin.collection("products").doc("official_item").set({
+      name: "Rasmiy Urug",
+      shortSpec: "1 kg",
+      categoryId: "harvest",
+      priceSum: 100000,
+      rating: 5.0,
+      reviewCount: 1,
+      stockCount: 10,
+      sellerName: "AligarAgroVet",
+      sellerId: ADMIN_UID,
+      unitLabel: "1 kg",
+      origin: "Quvasoy",
+      season: "Bahor",
+      description: "Rasmiy",
+      usageTips: "Yo'riqnoma",
+      visualStyle: "TOMATO_HARVEST_3D",
+      flashDeal: false,
+      published: true,
+      createdBy: ADMIN_UID,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Seller application without accepting 5% fee rule must fail
+  await assertFails(
+    alice.collection("sellerRequests").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      ownerName: "Alisher Valiyev",
+      marketName: "Quvasoy Agro Market",
+      marketAddress: "Quvasoy shahri, Sufon krugi",
+      phone: "+998901112233",
+      shopImageBase64: "",
+      acceptedFeeRule: false,
+      status: "Kutilmoqda",
+      adminNote: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Valid seller application succeeds
+  await assertSucceeds(
+    alice.collection("sellerRequests").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      ownerName: "Alisher Valiyev",
+      marketName: "Quvasoy Agro Market",
+      marketAddress: "Quvasoy shahri, Sufon krugi",
+      phone: "+998901112233",
+      shopImageBase64: "data:image/jpeg;base64,/9j/4AAQ",
+      acceptedFeeRule: true,
+      status: "Kutilmoqda",
+      adminNote: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Alice cannot self-approve or create product before approval
+  await assertFails(
+    alice.collection("sellerRequests").doc(ALICE_UID).update({
+      status: "Tasdiqlandi",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    alice.collection("products").doc("alice_prod_1").set({
+      name: "Alice Urug",
+      shortSpec: "1 kg",
+      categoryId: "seeds",
+      priceSum: 50000,
+      rating: 5.0,
+      reviewCount: 0,
+      stockCount: 5,
+      sellerName: "Quvasoy Agro Market",
+      sellerId: ALICE_UID,
+      unitLabel: "1 kg",
+      origin: "Farg'ona",
+      season: "Bahor",
+      description: "Yangi urug'",
+      usageTips: "Suv bilan",
+      visualStyle: "SEEDS_PACK",
+      imageBase64: "data:image/jpeg;base64,/9j/4AAQ",
+      flashDeal: false,
+      published: true,
+      createdBy: ALICE_UID,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Director approves Alice's shop
+  await assertSucceeds(admin.collection("sellerRequests").get());
+  await assertSucceeds(
+    admin.collection("sellerRequests").doc(ALICE_UID).update({
+      status: "Tasdiqlandi",
+      adminNote: "Tasdiqlandi, 5% ulush kelishildi",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Now Alice can create, update, and delete HER OWN product
+  await assertSucceeds(
+    alice.collection("products").doc("alice_prod_1").set({
+      name: "Alice Urug",
+      shortSpec: "1 kg",
+      categoryId: "seeds",
+      priceSum: 50000,
+      rating: 5.0,
+      reviewCount: 0,
+      stockCount: 5,
+      sellerName: "Quvasoy Agro Market",
+      sellerId: ALICE_UID,
+      unitLabel: "1 kg",
+      origin: "Farg'ona",
+      season: "Bahor",
+      description: "Yangi urug'",
+      usageTips: "Suv bilan",
+      visualStyle: "SEEDS_PACK",
+      imageBase64: "data:image/jpeg;base64,/9j/4AAQ",
+      flashDeal: false,
+      published: true,
+      createdBy: ALICE_UID,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    alice.collection("products").doc("alice_prod_1").update({
+      priceSum: 55000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Alice CANNOT edit or delete Director's official product; Bob cannot touch Alice's product
+  await assertFails(
+    alice.collection("products").doc("official_item").update({
+      priceSum: 100,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(alice.collection("products").doc("official_item").delete());
+  await assertFails(bob.collection("products").doc("alice_prod_1").delete());
+
+  // Alice CAN delete her own product
+  await assertSucceeds(alice.collection("products").doc("alice_prod_1").delete());
+
+  // Order with 5% platformFeeSum & sellerIds succeeds
+  await assertSucceeds(
+    bob.collection("orders").doc("ord_fee_test").set({
+      userId: BOB_UID,
+      orderNumber: "AV-200300",
+      itemsSummary: "Alice Urug x 2",
+      itemCount: 2,
+      totalSum: 100000,
+      platformFeeSum: 5000,
+      sellerIds: [ALICE_UID],
+      deliveryAddress: "Farg'ona viloyati, Quvasoy shahri, Sufon qishlog'i krugi",
+      paymentMethod: "Qabul qilishda naqd pul",
+      status: "Yangi buyurtma",
+      customerName: "Bob",
+      customerPhone: "+998909998877",
+      gpsLocation: "",
+      nasiya: false,
+      nasiyaFullName: "",
+      nasiyaPhone: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});

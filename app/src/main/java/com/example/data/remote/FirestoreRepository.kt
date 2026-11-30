@@ -193,21 +193,186 @@ class FirestoreRepository(
         )
     }
 
-    suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit> {
+    fun observeMySellerRequest(userId: String): Flow<SellerRequest?> = flow {
+        val path = "sellerRequests/$userId"
+        emitAll(
+            db.collection("sellerRequests").document(userId)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        SellerRequestDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.toSellerRequest()
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeAllSellerRequests(): Flow<List<SellerRequest>> = flow {
+        val uid = requireUserId()
+        val path = "sellerRequests"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        SellerRequestDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).map { it.toSellerRequest() }
+                        .sortedWith(
+                            compareBy<SellerRequest> {
+                                when (it.status) {
+                                    "Kutilmoqda" -> 0
+                                    "Tasdiqlandi" -> 1
+                                    else -> 2
+                                }
+                            }.thenByDescending { it.createdAtMillis }
+                        )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun submitSellerRequest(
+        ownerName: String,
+        marketName: String,
+        marketAddress: String,
+        phone: String,
+        shopImageBase64: String,
+        acceptedFeeRule: Boolean
+    ): Result<Unit> {
+        var path = "sellerRequests/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            path = "sellerRequests/$uid"
+            val safeOwner = ownerName.trim().take(120)
+            val safeMarket = marketName.trim().take(120)
+            val safeAddress = marketAddress.trim().take(300)
+            val safePhone = phone.trim().take(40)
+            val safeImage = shopImageBase64.trim().take(159_000)
+
+            require(safeOwner.length >= 2) { "Ism va familiyangizni to'liq kiriting" }
+            require(safeMarket.length >= 2) { "Market nomini kiriting" }
+            require(safeAddress.length >= 3) { "Do'kon manzilini kiriting" }
+            require(safePhone.length >= 7) { "Bog'lanish uchun telefon raqamini to'g'ri kiriting" }
+            require(acceptedFeeRule) { "5% komissiya qoidalariga rozilik bildirishingiz shart" }
+
+            val docRef = db.collection("sellerRequests").document(uid)
+            val existing = docRef.get().await()
+            if (!existing.exists()) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "ownerName" to safeOwner,
+                        "marketName" to safeMarket,
+                        "marketAddress" to safeAddress,
+                        "phone" to safePhone,
+                        "shopImageBase64" to safeImage,
+                        "acceptedFeeRule" to true,
+                        "status" to "Kutilmoqda",
+                        "adminNote" to "",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "ownerName" to safeOwner,
+                        "marketName" to safeMarket,
+                        "marketAddress" to safeAddress,
+                        "phone" to safePhone,
+                        "shopImageBase64" to safeImage,
+                        "acceptedFeeRule" to true,
+                        "status" to "Kutilmoqda",
+                        "adminNote" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSellerRequestStatus(
+        sellerUserId: String,
+        status: String,
+        adminNote: String = ""
+    ): Result<Unit> {
+        val safeUid = sanitizeId(sellerUserId)
+        val path = "sellerRequests/$safeUid"
+        return try {
+            requireUserId()
+            require(safeUid.isNotBlank()) { "Foydalanuvchi ID bo'sh" }
+            require(status in ALLOWED_SELLER_STATUSES) { "Noto'g'ri sotuvchi holati" }
+            db.collection("sellerRequests").document(safeUid).update(
+                mapOf(
+                    "status" to status,
+                    "adminNote" to adminNote.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun ensureUserProfile(
+        user: FirebaseUser,
+        preferredName: String? = null,
+        preferredPhone: String? = null
+    ): Result<Unit> {
         val uid = user.uid
         val path = "users/$uid"
         return try {
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
             if (!snap.exists()) {
-                val safeName = (user.displayName ?: user.email?.substringBefore('@') ?: "AgroVet Mijoz")
+                val safeName = (
+                    preferredName?.trim()?.takeIf { it.length >= 2 }
+                        ?: user.displayName
+                        ?: user.email?.substringBefore('@')
+                        ?: "AgroVet Mijoz"
+                    )
                     .trim()
                     .ifBlank { "AgroVet Mijoz" }
                     .take(120)
+                val safePhone = preferredPhone?.trim()?.takeIf { it.length >= 7 }?.take(40)
+                    ?: "+998 90 123 45 67"
                 val payload = mapOf(
                     "userId" to uid,
                     "fullName" to safeName,
-                    "phone" to "+998 90 123 45 67",
+                    "phone" to safePhone,
                     "region" to "Farg'ona viloyati, Quvasoy shahri, Sufon qishlog'i krugi",
                     "address" to "Manzil kiritilmagan",
                     "farmType" to "Issiqxona va chorvachilik",
@@ -407,7 +572,9 @@ class FirestoreRepository(
         gpsLocation: String = "",
         nasiya: Boolean = false,
         nasiyaFullName: String = "",
-        nasiyaPhone: String = ""
+        nasiyaPhone: String = "",
+        platformFeeSum: Long = 0L,
+        sellerIds: List<String> = emptyList()
     ): Result<String> {
         val orderDocId = "ord_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val path = "orders/$orderDocId"
@@ -437,13 +604,18 @@ class FirestoreRepository(
             }
             val safeSummary = itemsSummary.trim().take(1000)
             val safeOrderNo = orderNumber.trim().take(40)
+            val safeTotal = totalSum.coerceIn(1L, 2_000_000_000L)
+            val safeFee = platformFeeSum.coerceIn(0L, safeTotal)
+            val safeSellerIds = sellerIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(25)
 
             val payload = mapOf(
                 "userId" to uid,
                 "orderNumber" to safeOrderNo,
                 "itemsSummary" to safeSummary,
                 "itemCount" to itemCount.coerceIn(1, 10000).toLong(),
-                "totalSum" to totalSum.coerceIn(1L, 2_000_000_000L),
+                "totalSum" to safeTotal,
+                "platformFeeSum" to safeFee,
+                "sellerIds" to safeSellerIds,
                 "deliveryAddress" to safeAddress,
                 "paymentMethod" to safePayment,
                 "status" to "Yangi buyurtma",
@@ -484,6 +656,8 @@ class FirestoreRepository(
 
             val validOldPrice = product.oldPriceSum?.takeIf { it > product.priceSum && it <= 1_000_000_000L }
             val validBadge = product.badge?.trim()?.takeIf { it.isNotEmpty() }?.take(30)
+            val safeSellerId = product.sellerId.ifBlank { uid }.take(128)
+            val safeImageBase64 = product.imageBase64.trim().take(159_000)
 
             if (!existingSnap.exists()) {
                 val createPayload = mutableMapOf<String, Any?>(
@@ -495,7 +669,8 @@ class FirestoreRepository(
                     "rating" to product.rating.coerceIn(0.0, 5.0),
                     "reviewCount" to product.reviewCount.coerceIn(0, 1_000_000).toLong(),
                     "stockCount" to product.stockCount.coerceIn(0, 1_000_000).toLong(),
-                    "sellerName" to product.sellerName.trim().ifBlank { "AgroVetBozor" }.take(100),
+                    "sellerName" to product.sellerName.trim().ifBlank { "AligarAgroVet" }.take(100),
+                    "sellerId" to safeSellerId,
                     "unitLabel" to product.unitLabel.trim().ifBlank { "1 dona" }.take(60),
                     "origin" to product.origin.trim().ifBlank { "O'zbekiston" }.take(100),
                     "season" to product.season.trim().ifBlank { "Yil davomida" }.take(100),
@@ -503,6 +678,7 @@ class FirestoreRepository(
                     "usageTips" to product.usageTips.trim().ifBlank { "Yo'riqnoma asosida qo'llang." }.take(1000),
                     "badge" to validBadge,
                     "visualStyle" to product.visualStyle.name,
+                    "imageBase64" to safeImageBase64,
                     "flashDeal" to product.isFlashDeal,
                     "published" to true,
                     "createdBy" to uid,
@@ -512,6 +688,11 @@ class FirestoreRepository(
 
                 docRef.set(createPayload).await()
             } else {
+                val existingCreatedBy = existingSnap.getString("createdBy").orEmpty()
+                val preservedSellerId = product.sellerId
+                    .ifBlank { existingSnap.getString("sellerId").orEmpty() }
+                    .ifBlank { existingCreatedBy.ifBlank { uid } }
+                    .take(128)
                 val updatePayload = mutableMapOf<String, Any>(
                     "name" to safeName,
                     "shortSpec" to product.shortSpec.trim().ifBlank { product.unitLabel }.take(160),
@@ -521,7 +702,8 @@ class FirestoreRepository(
                     "rating" to product.rating.coerceIn(0.0, 5.0),
                     "reviewCount" to product.reviewCount.coerceIn(0, 1_000_000).toLong(),
                     "stockCount" to product.stockCount.coerceIn(0, 1_000_000).toLong(),
-                    "sellerName" to product.sellerName.trim().ifBlank { "AgroVetBozor" }.take(100),
+                    "sellerName" to product.sellerName.trim().ifBlank { "AligarAgroVet" }.take(100),
+                    "sellerId" to preservedSellerId,
                     "unitLabel" to product.unitLabel.trim().ifBlank { "1 dona" }.take(60),
                     "origin" to product.origin.trim().ifBlank { "O'zbekiston" }.take(100),
                     "season" to product.season.trim().ifBlank { "Yil davomida" }.take(100),
@@ -529,6 +711,7 @@ class FirestoreRepository(
                     "usageTips" to product.usageTips.trim().ifBlank { "Yo'riqnoma asosida qo'llang." }.take(1000),
                     "badge" to (validBadge ?: FieldValue.delete()),
                     "visualStyle" to product.visualStyle.name,
+                    "imageBase64" to safeImageBase64,
                     "flashDeal" to product.isFlashDeal,
                     "published" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -583,6 +766,7 @@ class FirestoreRepository(
                     "reviewCount" to product.reviewCount.toLong(),
                     "stockCount" to product.stockCount.toLong(),
                     "sellerName" to product.sellerName.take(100),
+                    "sellerId" to uid,
                     "unitLabel" to product.unitLabel.take(60),
                     "origin" to product.origin.take(100),
                     "season" to product.season.take(100),
@@ -590,6 +774,7 @@ class FirestoreRepository(
                     "usageTips" to product.usageTips.take(1000),
                     "badge" to validBadge,
                     "visualStyle" to product.visualStyle.name,
+                    "imageBase64" to product.imageBase64.take(159_000),
                     "flashDeal" to product.isFlashDeal,
                     "published" to true,
                     "createdBy" to uid,
@@ -641,6 +826,11 @@ class FirestoreRepository(
             "Yo'lda",
             "Yetkazildi",
             "Bekor qilindi"
+        )
+        val ALLOWED_SELLER_STATUSES = setOf(
+            "Kutilmoqda",
+            "Tasdiqlandi",
+            "Rad etildi"
         )
     }
 }

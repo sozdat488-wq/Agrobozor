@@ -24,7 +24,8 @@ data class ProductDoc(
     val rating: Double = 5.0,
     val reviewCount: Long = 1L,
     val stockCount: Long = 10L,
-    val sellerName: String = "AgroVetBozor Rasmiy",
+    val sellerName: String = "AligarAgroVet Rasmiy",
+    val sellerId: String = "",
     val unitLabel: String = "1 dona",
     val origin: String = "O'zbekiston",
     val season: String = "Yil davomida",
@@ -32,6 +33,7 @@ data class ProductDoc(
     val usageTips: String = "",
     val badge: String? = null,
     val visualStyle: String = ProductVisualStyle.FERTILIZER_BOTTLE.name,
+    val imageBase64: String = "",
     val flashDeal: Boolean = false,
     val published: Boolean = true,
     val createdBy: String = "",
@@ -48,7 +50,7 @@ data class ProductDoc(
         rating = rating.coerceIn(0.0, 5.0),
         reviewCount = reviewCount.toInt().coerceAtLeast(0),
         stockCount = stockCount.toInt().coerceAtLeast(0),
-        sellerName = sellerName.ifBlank { "AgroVetBozor" },
+        sellerName = sellerName.ifBlank { "AligarAgroVet" },
         unitLabel = unitLabel.ifBlank { "1 dona" },
         origin = origin.ifBlank { "O'zbekiston" },
         season = season.ifBlank { "Yil davomida" },
@@ -56,7 +58,10 @@ data class ProductDoc(
         usageTips = usageTips.ifBlank { "Mutaxassis tavsiyasi bilan qo'llang." },
         badge = badge?.takeIf { it.isNotBlank() },
         visualStyle = ProductVisualStyle.fromName(visualStyle),
-        isFlashDeal = flashDeal
+        isFlashDeal = flashDeal,
+        sellerId = sellerId.ifBlank { createdBy },
+        createdBy = createdBy,
+        imageBase64 = imageBase64
     )
 }
 
@@ -65,7 +70,7 @@ data class ProductDoc(
 data class UserProfileDoc(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val fullName: String = "AgroVet Mijoz",
+    val fullName: String = "AligarAgroVet Mijoz",
     val phone: String = "+998 90 123 45 67",
     val region: String = "Farg'ona viloyati, Quvasoy shahri, Sufon qishlog'i krugi",
     val address: String = "Manzil kiritilmagan",
@@ -76,7 +81,7 @@ data class UserProfileDoc(
 ) {
     fun toUserProfileEntity(): UserProfileEntity = UserProfileEntity(
         id = 1,
-        fullName = fullName.ifBlank { "AgroVet Mijoz" },
+        fullName = fullName.ifBlank { "AligarAgroVet Mijoz" },
         phone = phone.ifBlank { "+998 90 123 45 67" },
         region = region.ifBlank { "Farg'ona viloyati, Quvasoy shahri, Sufon qishlog'i krugi" },
         address = address,
@@ -120,6 +125,8 @@ data class OrderDoc(
     val itemsSummary: String = "",
     val itemCount: Long = 1L,
     val totalSum: Long = 0L,
+    val platformFeeSum: Long = 0L,
+    val sellerIds: List<String> = emptyList(),
     val deliveryAddress: String = "",
     val paymentMethod: String = "Admin orqali",
     val status: String = "Yangi buyurtma",
@@ -148,6 +155,55 @@ data class OrderDoc(
         gpsLocation = gpsLocation,
         nasiya = nasiya,
         nasiyaFullName = nasiyaFullName,
-        nasiyaPhone = nasiyaPhone
+        nasiyaPhone = nasiyaPhone,
+        platformFeeSum = platformFeeSum.coerceAtLeast(0L),
+        sellerIdsSummary = sellerIds.joinToString(",")
+    )
+}
+
+data class SellerRequest(
+    val userId: String = "",
+    val ownerName: String = "",
+    val marketName: String = "",
+    val marketAddress: String = "",
+    val phone: String = "",
+    val shopImageBase64: String = "",
+    val acceptedFeeRule: Boolean = false,
+    val status: String = "Kutilmoqda",
+    val adminNote: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+) {
+    val isApproved: Boolean get() = status == "Tasdiqlandi"
+    val isPending: Boolean get() = status == "Kutilmoqda"
+    val isRejected: Boolean get() = status == "Rad etildi"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SellerRequestDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val ownerName: String = "",
+    val marketName: String = "",
+    val marketAddress: String = "",
+    val phone: String = "",
+    val shopImageBase64: String = "",
+    val acceptedFeeRule: Boolean = false,
+    val status: String = "Kutilmoqda",
+    val adminNote: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toSellerRequest(): SellerRequest = SellerRequest(
+        userId = userId.ifBlank { id },
+        ownerName = ownerName,
+        marketName = marketName,
+        marketAddress = marketAddress,
+        phone = phone,
+        shopImageBase64 = shopImageBase64,
+        acceptedFeeRule = acceptedFeeRule,
+        status = status.ifBlank { "Kutilmoqda" },
+        adminNote = adminNote,
+        createdAtMillis = createdAt?.toDate()?.time ?: System.currentTimeMillis()
     )
 }

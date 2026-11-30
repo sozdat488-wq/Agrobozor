@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AgroVetBozor"
+rootProject.name = "AligarAgroVet"
 
 include(":app")

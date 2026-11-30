@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AgroVetBozor</string>
+    <string name="app_name">AligarAgroVet</string>
     <string name="nav_home">Bosh sahifa</string>
     <string name="nav_catalog">Katalog</string>
     <string name="nav_cart">Savat</string>
@@ -10,7 +10,7 @@
     <string name="add_to_cart">Savatga</string>
     <string name="checkout_cta">Buyurtma berish</string>
     <string name="empty_cart_title">Savatingiz hozircha bo\u0027sh</string>
-    <string name="empty_cart_subtitle">AgroBozor katalogidan sifatli urug\u0027lar, o\u0027g\u0027itlar va zamonaviy texnikalarni tanlang.</string>
+    <string name="empty_cart_subtitle">AligarAgroVet katalogidan sifatli urug\u0027lar, o\u0027g\u0027itlar va zamonaviy texnikalarni tanlang.</string>
     <string name="go_to_catalog">Katalogga o\u0027tish</string>
     <string name="promo_hint">Promokod (masalan: AGRO10)</string>
     <string name="apply_promo">Qo\u0027llash</string>

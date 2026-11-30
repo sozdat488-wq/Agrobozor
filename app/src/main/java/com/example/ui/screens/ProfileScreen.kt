@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -64,6 +65,8 @@ fun ProfileScreen(
     onOpenEditProfile: () -> Unit,
     onOpenRegionPicker: () -> Unit,
     onOpenDirectorPanel: () -> Unit,
+    onOpenSellerRegistration: () -> Unit,
+    onOpenSellerDashboard: () -> Unit,
     onSaveServerConfig: (url: String, username: String, phone: String) -> Unit,
     onTestServer: (String) -> Unit,
     onLogout: () -> Unit,
@@ -338,6 +341,34 @@ fun ProfileScreen(
                         onClick = onOpenRegionPicker,
                         testTag = "profile_region_btn"
                     )
+                    if (uiState.isApprovedSeller) {
+                        ProfileMenuTile(
+                            icon = Icons.Filled.Storefront,
+                            title = "Mening do'konim (${uiState.mySellerRequest?.marketName ?: "Sotuvchi"})",
+                            subtitle = "Mahsulot qo'shish, tahrirlash va o'chirish (${uiState.mySellerProducts.size} ta)",
+                            badgeText = "${uiState.mySellerProducts.size}",
+                            onClick = onOpenSellerDashboard,
+                            tintColor = AgroEmerald,
+                            testTag = "profile_my_shop_btn"
+                        )
+                    } else {
+                        val sellerSubtitle = when {
+                            uiState.mySellerRequest?.isPending == true ->
+                                "Arizangiz Direktor ko'rib chiqishida (Kutilmoqda)"
+                            uiState.mySellerRequest?.isRejected == true ->
+                                "Ariza rad etildi — qayta yuborish uchun bosing"
+                            else -> "O'z do'koningizni oching va mahsulot soting (5% ulush)"
+                        }
+                        ProfileMenuTile(
+                            icon = Icons.Filled.Storefront,
+                            title = "Sotuvchi bo'limi (Do'kon ochish)",
+                            subtitle = sellerSubtitle,
+                            badgeText = uiState.mySellerRequest?.status,
+                            onClick = onOpenSellerRegistration,
+                            tintColor = AgroGoldDarkCompat,
+                            testTag = "profile_seller_btn"
+                        )
+                    }
                     ProfileMenuTile(
                         icon = Icons.Filled.Settings,
                         title = "Bot va Server sozlamalari",
@@ -529,3 +560,5 @@ private fun ProfileMenuTile(
         }
     }
 }
+
+private val AgroGoldDarkCompat = Color(0xFFD97706)

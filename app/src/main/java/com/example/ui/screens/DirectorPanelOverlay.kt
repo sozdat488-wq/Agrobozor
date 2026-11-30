@@ -3,6 +3,10 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,14 +30,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditScore
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -55,9 +64,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +81,7 @@ import com.example.data.model.AgroCatalogData
 import com.example.data.model.AgroCategory
 import com.example.data.model.AgroProduct
 import com.example.data.model.ProductVisualStyle
+import com.example.data.remote.SellerRequest
 import com.example.ui.components.Product3DVisual
 import com.example.ui.components.Tactile3DCard
 import com.example.ui.components.formatSum
@@ -76,6 +90,8 @@ import com.example.ui.theme.AgroEmerald
 import com.example.ui.theme.AgroGoldDark
 import com.example.ui.theme.AgroGoldSoft
 import com.example.ui.viewmodel.AgroUiState
+import com.example.util.ImageCodec
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +102,7 @@ fun DirectorPanelOverlay(
     onSaveProduct: (AgroProduct) -> Unit,
     onDeleteProduct: (String) -> Unit,
     onUpdateOrderStatus: (orderDocId: String, status: String) -> Unit,
+    onUpdateSellerStatus: (sellerUserId: String, status: String, adminNote: String) -> Unit,
     onSeedCatalog: () -> Unit,
     onSaveServerConfig: (url: String, username: String, phone: String) -> Unit
 ) {
@@ -156,6 +173,12 @@ fun DirectorPanelOverlay(
                 Tab(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    text = { Text("Sotuvchilar (${uiState.allSellerRequests.size})") },
+                    modifier = Modifier.testTag("director_sellers_tab")
+                )
+                Tab(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     text = { Text("Statistika") }
                 )
             }
@@ -225,13 +248,27 @@ fun DirectorPanelOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Product3DVisual(
-                                        visualStyle = product.visualStyle,
-                                        accentColor = product.category.accentColor,
-                                        softColor = product.category.softColor,
-                                        contentDescription = product.name,
-                                        modifier = Modifier.size(64.dp)
-                                    )
+                                    val thumbBmp = remember(product.imageBase64) {
+                                        ImageCodec.decodeDataUriToImageBitmap(product.imageBase64)
+                                    }
+                                    if (thumbBmp != null) {
+                                        Image(
+                                            bitmap = thumbBmp,
+                                            contentDescription = product.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(64.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                        )
+                                    } else {
+                                        Product3DVisual(
+                                            visualStyle = product.visualStyle,
+                                            accentColor = product.category.accentColor,
+                                            softColor = product.category.softColor,
+                                            contentDescription = product.name,
+                                            modifier = Modifier.size(64.dp)
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = product.name,
@@ -343,6 +380,71 @@ fun DirectorPanelOverlay(
                         }
                     }
 
+                    3 -> LazyColumn(
+                        modifier = Modifier
+                            .widthIn(max = 640.dp)
+                            .fillMaxSize(),
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            Tactile3DCard(
+                                cornerRadius = 18.dp,
+                                containerColor = AgroGoldSoft.copy(alpha = 0.55f),
+                                elevation = 3.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Sotuvchi do'kon so'rovlari (5% ulush)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = AgroGoldDark
+                                    )
+                                    Text(
+                                        text = "Ariza beruvchiga qo'ng'iroq qilib har bir mahsulotdan 5% olib qolinishini tushuntiring va tasdiqlang. Tasdiqlangach uning profilida sotuvchi paneli ochiladi.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        if (uiState.allSellerRequests.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "Hozircha sotuvchi bo'lish uchun so'rovlar yo'q.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        } else {
+                            items(uiState.allSellerRequests, key = { it.userId }) { req ->
+                                SellerRequestAdminCard(
+                                    request = req,
+                                    onApprove = {
+                                        onUpdateSellerStatus(
+                                            req.userId,
+                                            "Tasdiqlandi",
+                                            "Tasdiqlandi (5% platforma komissiyasi kelishildi)"
+                                        )
+                                    },
+                                    onReject = {
+                                        onUpdateSellerStatus(
+                                            req.userId,
+                                            "Rad etildi",
+                                            "Ma'lumotlar yetarli emas yoki bog'lanib bo'lmadi"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     else -> DirectorStatsAndSettingsTab(
                         uiState = uiState,
                         onSaveServerConfig = onSaveServerConfig
@@ -355,6 +457,8 @@ fun DirectorPanelOverlay(
     if (showAddDialog) {
         ProductEditorDialog(
             initial = editingProduct,
+            defaultSellerName = "AligarAgroVet Rasmiy",
+            defaultSellerId = uiState.currentUserId,
             onDismiss = { showAddDialog = false },
             onSave = { prod ->
                 onSaveProduct(prod)
@@ -548,6 +652,14 @@ private fun AdminOrderCard(
                 text = "Manzil: ${order.deliveryAddress} | To'lov: ${order.paymentMethod}",
                 style = MaterialTheme.typography.labelSmall
             )
+            if (order.platformFeeSum > 0L) {
+                Text(
+                    text = "Platforma 5% ulushi: ${formatSum(order.platformFeeSum)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AgroGoldDark,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             if (order.gpsLocation.isNotBlank()) {
                 Text(
                     text = "Aniq GPS: ${order.gpsLocation}",
@@ -626,11 +738,132 @@ private fun StatLine(label: String, value: String) {
 }
 
 @Composable
-private fun ProductEditorDialog(
+private fun SellerRequestAdminCard(
+    request: SellerRequest,
+    onApprove: () -> Unit,
+    onReject: () -> Unit
+) {
+    val context = LocalContext.current
+    val statusColor = when {
+        request.isApproved -> AgroEmerald
+        request.isRejected -> AgroCoral
+        else -> AgroGoldDark
+    }
+    val shopBitmap = remember(request.shopImageBase64) {
+        ImageCodec.decodeDataUriToImageBitmap(request.shopImageBase64)
+    }
+
+    Tactile3DCard(cornerRadius = 18.dp, elevation = 5.dp) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Storefront, contentDescription = null, tint = AgroEmerald)
+                    Text(
+                        text = request.marketName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = statusColor.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = request.status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (shopBitmap != null) {
+                Image(
+                    bitmap = shopBitmap,
+                    contentDescription = "${request.marketName} rasmi",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+            }
+
+            Text("Egasi: ${request.ownerName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Text("Manzil: ${request.marketAddress}", style = MaterialTheme.typography.bodySmall)
+            Text("Telefon: ${request.phone}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+            Text(
+                text = "5% komissiya qoidasi: Rozilik berilgan",
+                style = MaterialTheme.typography.labelSmall,
+                color = AgroGoldDark,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${request.phone}")))
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Qo'ng'iroq")
+                }
+                Button(
+                    onClick = onApprove,
+                    enabled = !request.isApproved,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Tasdiqlash")
+                }
+                OutlinedButton(
+                    onClick = onReject,
+                    enabled = !request.isRejected,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AgroCoral),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Rad etish", modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ProductEditorDialog(
     initial: AgroProduct?,
+    defaultSellerName: String = "AligarAgroVet Rasmiy",
+    defaultSellerId: String = "",
     onDismiss: () -> Unit,
     onSave: (AgroProduct) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var shortSpec by remember { mutableStateOf(initial?.shortSpec ?: "") }
     var priceText by remember { mutableStateOf(initial?.priceSum?.toString() ?: "") }
@@ -640,6 +873,24 @@ private fun ProductEditorDialog(
     var description by remember { mutableStateOf(initial?.description ?: "") }
     var category by remember { mutableStateOf(initial?.category ?: AgroCategory.VETERINARY) }
     var visualStyle by remember { mutableStateOf(initial?.visualStyle ?: ProductVisualStyle.FERTILIZER_BOTTLE) }
+    var imageBase64 by remember { mutableStateOf(initial?.imageBase64 ?: "") }
+    var photoError by remember { mutableStateOf<String?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val compressed = ImageCodec.compressUriToDataUri(context, uri, maxDim = 480)
+                if (compressed != null) {
+                    imageBase64 = compressed
+                    photoError = null
+                } else {
+                    photoError = "Rasmni siqib bo'lmadi, boshqa rasm tanlang."
+                }
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -654,6 +905,53 @@ private fun ProductEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val previewBitmap = remember(imageBase64) {
+                    ImageCodec.decodeDataUriToImageBitmap(imageBase64)
+                }
+                if (previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = "Mahsulot rasmi",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("product_pick_photo_btn")
+                    ) {
+                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (previewBitmap == null) "Rasm yuklash" else "Almashtirish")
+                    }
+                    if (previewBitmap != null) {
+                        TextButton(onClick = { imageBase64 = "" }) {
+                            Text("Tozalash", color = AgroCoral)
+                        }
+                    }
+                }
+                if (photoError != null) {
+                    Text(
+                        text = photoError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AgroCoral
+                    )
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -713,7 +1011,7 @@ private fun ProductEditorDialog(
                         )
                     }
                 }
-                Text("3D ko'rinish:", style = MaterialTheme.typography.labelMedium)
+                Text("3D ko'rinish (agar rasm yuklanmasa):", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(ProductVisualStyle.entries) { style ->
                         FilterChip(
@@ -748,7 +1046,7 @@ private fun ProductEditorDialog(
                                 rating = initial?.rating ?: 5.0,
                                 reviewCount = initial?.reviewCount ?: 1,
                                 stockCount = stockText.toIntOrNull() ?: 20,
-                                sellerName = initial?.sellerName ?: "AgroVetBozor Rasmiy",
+                                sellerName = initial?.sellerName ?: defaultSellerName,
                                 unitLabel = unitLabel.trim().ifBlank { "1 dona" },
                                 origin = initial?.origin ?: "O'zbekiston",
                                 season = initial?.season ?: "Yil davomida",
@@ -756,7 +1054,10 @@ private fun ProductEditorDialog(
                                 usageTips = initial?.usageTips ?: "Mutaxassis tavsiyasi bilan qo'llang.",
                                 badge = initial?.badge ?: "YANGI",
                                 visualStyle = visualStyle,
-                                isFlashDeal = initial?.isFlashDeal ?: false
+                                isFlashDeal = initial?.isFlashDeal ?: false,
+                                sellerId = initial?.sellerId?.ifBlank { defaultSellerId } ?: defaultSellerId,
+                                createdBy = initial?.createdBy.orEmpty(),
+                                imageBase64 = imageBase64
                             )
                         )
                     }

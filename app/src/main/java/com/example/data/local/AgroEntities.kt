@@ -33,7 +33,9 @@ data class OrderEntity(
     val gpsLocation: String = "",
     val nasiya: Boolean = false,
     val nasiyaFullName: String = "",
-    val nasiyaPhone: String = ""
+    val nasiyaPhone: String = "",
+    val platformFeeSum: Long = 0L,
+    val sellerIdsSummary: String = ""
 )
 
 @Entity(tableName = "user_profile")
@@ -52,11 +54,12 @@ data class AppConfigEntity(
     @PrimaryKey val id: Int = 1,
     val onboardingDone: Boolean = false,
     val botApiUrl: String = "",
-    val botUsername: String = "AgroVetBozorBot",
+    val botUsername: String = "agroroyxatbot",
     val adminPhone: String = "+998 90 123 45 67",
     val sessionToken: String = "",
     val telegramId: String = "",
     val telegramUsername: String = "",
     val isAdmin: Boolean = false,
-    val locationPermissionAsked: Boolean = false
+    val locationPermissionAsked: Boolean = false,
+    val catalogSeededOnce: Boolean = false
 )

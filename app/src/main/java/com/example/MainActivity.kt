@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
@@ -90,9 +91,12 @@ import com.example.ui.screens.GoogleAuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OrderSuccessOverlay
 import com.example.ui.screens.OrdersHistoryOverlay
+import com.example.ui.screens.PlantScannerOverlay
 import com.example.ui.screens.ProductDetailOverlay
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RegionPickerOverlay
+import com.example.ui.screens.SellerDashboardOverlay
+import com.example.ui.screens.SellerRegistrationOverlay
 import com.example.ui.screens.TelegramStyleOnboardingScreen
 import com.example.ui.theme.AgroBozorTheme
 import com.example.ui.viewmodel.AgroOverlay
@@ -154,12 +158,21 @@ class MainActivity : ComponentActivity() {
 
                     currentUser == null -> {
                         GoogleAuthScreen(
+                            config = loadedConfig,
                             onAuthSuccess = {},
                             onShowOnboarding = {
                                 scope.launch {
                                     val cur = localRepo.getConfig()
                                     dao.upsertConfig(cur.copy(onboardingDone = false))
                                 }
+                            },
+                            onSaveTelegramDraft = { fullName, phone ->
+                                scope.launch {
+                                    localRepo.saveTelegramRegistrationDraft(fullName, phone)
+                                }
+                            },
+                            onVerifyTelegramCode = { code ->
+                                localRepo.verifyTelegramCode(code)
                             }
                         )
                     }
@@ -380,7 +393,60 @@ private fun AgroVetBozorApp(
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 tonalElevation = 0.dp
                             ) {
-                                navItems.forEach { item ->
+                                navItems.take(2).forEach { item ->
+                                    val selected = uiState.activeTab == item.tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { viewModel.selectTab(item.tab) },
+                                        icon = {
+                                            NavIconWithBadge(
+                                                item = item,
+                                                selected = selected,
+                                                cartCount = uiState.totalCartCount
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = item.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                        ),
+                                        modifier = Modifier.testTag(item.testTag)
+                                    )
+                                }
+                                NavigationBarItem(
+                                    selected = uiState.overlay == AgroOverlay.PlantScanner,
+                                    onClick = viewModel::openPlantScanner,
+                                    icon = {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.primary
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CameraAlt,
+                                                contentDescription = "Rasm orqali tashxis",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "Skaner",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("nav_scanner")
+                                )
+                                navItems.drop(2).forEach { item ->
                                     val selected = uiState.activeTab == item.tab
                                     NavigationBarItem(
                                         selected = selected,
@@ -489,6 +555,19 @@ private fun AgroVetBozorApp(
                                         modifier = Modifier.testTag(item.testTag)
                                     )
                                 }
+                                NavigationRailItem(
+                                    selected = uiState.overlay == AgroOverlay.PlantScanner,
+                                    onClick = viewModel::openPlantScanner,
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.CameraAlt,
+                                            contentDescription = "Rasm orqali tashxis",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    label = { Text("Skaner") },
+                                    modifier = Modifier.testTag("rail_scanner")
+                                )
                             }
                         }
 
@@ -545,6 +624,8 @@ private fun AgroVetBozorApp(
                                     onOpenEditProfile = viewModel::openEditProfile,
                                     onOpenRegionPicker = viewModel::openRegionPicker,
                                     onOpenDirectorPanel = viewModel::openDirectorPanel,
+                                    onOpenSellerRegistration = viewModel::openSellerRegistration,
+                                    onOpenSellerDashboard = viewModel::openSellerDashboard,
                                     onSaveServerConfig = viewModel::saveServerConfig,
                                     onTestServer = viewModel::testServerConnection,
                                     onLogout = onLogout,
@@ -625,8 +706,26 @@ private fun AgroVetBozorApp(
                 onSaveProduct = viewModel::adminSaveProduct,
                 onDeleteProduct = viewModel::adminDeleteProduct,
                 onUpdateOrderStatus = viewModel::adminUpdateOrderStatus,
+                onUpdateSellerStatus = viewModel::adminUpdateSellerStatus,
                 onSeedCatalog = viewModel::adminSeedCatalog,
                 onSaveServerConfig = viewModel::saveServerConfig
+            )
+
+            AgroOverlay.PlantScanner -> PlantScannerOverlay(
+                onBack = viewModel::closeOverlay
+            )
+
+            AgroOverlay.SellerRegistration -> SellerRegistrationOverlay(
+                uiState = uiState,
+                onBack = viewModel::closeOverlay,
+                onSubmit = viewModel::submitSellerRequest
+            )
+
+            AgroOverlay.SellerDashboard -> SellerDashboardOverlay(
+                uiState = uiState,
+                onBack = viewModel::closeOverlay,
+                onSaveProduct = viewModel::sellerSaveProduct,
+                onDeleteProduct = viewModel::sellerDeleteProduct
             )
         }
     }

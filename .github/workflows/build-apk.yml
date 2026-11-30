@@ -1,4 +1,4 @@
-name: Build AgroBozor APK
+name: Build AligarAgroVet APK
 
 on:
   push:
@@ -46,7 +46,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare Google Services config
+      - name: Prepare Google Services config (optional fallback)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON || vars.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || vars.GOOGLE_SERVICES_JSON_BASE64 }}
@@ -57,17 +57,16 @@ jobs:
             elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
             else
-              echo "::error::GOOGLE_SERVICES_JSON topilmadi! GitHub repoda Settings -> Secrets and variables -> Actions -> Repository secrets ichida GOOGLE_SERVICES_JSON saqlanganini tekshiring."
-              exit 1
+              echo "::warning::GOOGLE_SERVICES_JSON topilmadi. APK Telegram / lokal rejimda qurilmoqda. Google/Firebase uchun GOOGLE_SERVICES_JSON secret qo'shishingiz mumkin."
             fi
           fi
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload AgroBozor APK
+      - name: Upload AligarAgroVet APK
         uses: actions/upload-artifact@v4
         with:
-          name: AgroBozor-APK
+          name: AligarAgroVet-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

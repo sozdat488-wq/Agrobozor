@@ -7,13 +7,14 @@
       "properties": {
         "name": { "type": "string", "description": "Product display name" },
         "shortSpec": { "type": "string", "description": "Concise specification line" },
-        "categoryId": { "type": "string", "description": "Category key (seeds, fertilizers, veterinary, tools, irrigation, saplings)" },
+        "categoryId": { "type": "string", "description": "Category key (seeds, fertilizers, veterinary, tools, irrigation, saplings, harvest)" },
         "priceSum": { "type": "integer", "description": "Current price in UZS" },
         "oldPriceSum": { "type": "integer", "description": "Optional pre-discount price in UZS" },
         "rating": { "type": "number", "description": "Average rating 0..5" },
         "reviewCount": { "type": "integer", "description": "Number of customer reviews" },
         "stockCount": { "type": "integer", "description": "Available inventory units" },
-        "sellerName": { "type": "string", "description": "Merchant name" },
+        "sellerName": { "type": "string", "description": "Merchant or store name" },
+        "sellerId": { "type": "string", "description": "Owner seller/admin UID" },
         "unitLabel": { "type": "string", "description": "Packaging or unit description" },
         "origin": { "type": "string", "description": "Country or region of origin" },
         "season": { "type": "string", "description": "Recommended season" },
@@ -21,9 +22,10 @@
         "usageTips": { "type": "string", "description": "Usage or dosage guidance" },
         "badge": { "type": "string", "description": "Optional highlight badge label" },
         "visualStyle": { "type": "string", "description": "3D canvas visual style identifier" },
+        "imageBase64": { "type": "string", "description": "Optional compressed product photo data URI" },
         "flashDeal": { "type": "boolean", "description": "Whether item is featured in flash deals" },
         "published": { "type": "boolean", "description": "Catalog visibility flag" },
-        "createdBy": { "type": "string", "description": "Admin UID who created the record" },
+        "createdBy": { "type": "string", "description": "Seller or Admin UID who created the record" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
@@ -102,7 +104,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Customer order tracked by buyer and director",
+      "description": "Customer order tracked by buyer, seller, and director",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Buyer Firebase Auth UID" },
@@ -110,6 +112,8 @@
         "itemsSummary": { "type": "string", "description": "Ordered items summary string" },
         "itemCount": { "type": "integer", "description": "Total unit count" },
         "totalSum": { "type": "integer", "description": "Final order amount in UZS" },
+        "platformFeeSum": { "type": "integer", "description": "5% platform revenue share in UZS" },
+        "sellerIds": { "type": "array", "items": { "type": "string" }, "description": "Seller UIDs included in this order" },
         "deliveryAddress": { "type": "string", "description": "Delivery address" },
         "paymentMethod": { "type": "string", "description": "Selected payment method" },
         "status": { "type": "string", "description": "Fulfillment status" },
@@ -128,6 +132,8 @@
         "itemsSummary",
         "itemCount",
         "totalSum",
+        "platformFeeSum",
+        "sellerIds",
         "deliveryAddress",
         "paymentMethod",
         "status",
@@ -137,6 +143,37 @@
         "nasiya",
         "nasiyaFullName",
         "nasiyaPhone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SellerRequest": {
+      "title": "SellerRequest",
+      "description": "Merchant store application reviewed by Director (5% commission agreement)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Applicant Firebase Auth UID" },
+        "ownerName": { "type": "string", "description": "Applicant full name" },
+        "marketName": { "type": "string", "description": "Shop or market display name" },
+        "marketAddress": { "type": "string", "description": "Physical shop address" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "shopImageBase64": { "type": "string", "description": "Compressed shop photo data URI" },
+        "acceptedFeeRule": { "type": "boolean", "description": "Explicit consent to 5% platform fee" },
+        "status": { "type": "string", "description": "Kutilmoqda, Tasdiqlandi, or Rad etildi" },
+        "adminNote": { "type": "string", "description": "Optional Director comment" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "userId",
+        "ownerName",
+        "marketName",
+        "marketAddress",
+        "phone",
+        "shopImageBase64",
+        "acceptedFeeRule",
+        "status",
+        "adminNote",
         "createdAt",
         "updatedAt"
       ]
@@ -156,7 +193,7 @@
   "firestore": {
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
-      "description": "Shared AgroVetBozor catalog products managed by Directors"
+      "description": "Shared AligarAgroVet catalog products managed by Directors and approved Sellers"
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
@@ -173,6 +210,10 @@
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
       "description": "Customer orders isolated per userId and accessible to Directors"
+    },
+    "/sellerRequests/{userId}": {
+      "schema": { "$ref": "#/entities/SellerRequest" },
+      "description": "Seller onboarding applications reviewed by Directors"
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminMember" },

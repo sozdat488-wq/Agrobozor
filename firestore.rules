@@ -40,6 +40,12 @@ service cloud.firestore {
         (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function isApprovedSeller() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/sellerRequests/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/sellerRequests/$(request.auth.uid)).data.status == 'Tasdiqlandi';
+    }
+
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -47,20 +53,27 @@ service cloud.firestore {
     function isValidProduct(data) {
       return data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
         data.shortSpec is string && data.shortSpec.size() >= 1 && data.shortSpec.size() <= 160 &&
-        data.categoryId in ['seeds', 'fertilizers', 'veterinary', 'tools', 'irrigation', 'saplings'] &&
+        data.categoryId in ['seeds', 'fertilizers', 'veterinary', 'tools', 'irrigation', 'saplings', 'harvest'] &&
         data.priceSum is int && data.priceSum > 0 && data.priceSum <= 1000000000 &&
         (!('oldPriceSum' in data) || (data.oldPriceSum is int && data.oldPriceSum > data.priceSum && data.oldPriceSum <= 1000000000)) &&
         data.rating is number && data.rating >= 0 && data.rating <= 5 &&
         data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000 &&
         data.stockCount is int && data.stockCount >= 0 && data.stockCount <= 1000000 &&
         data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 100 &&
+        (!('sellerId' in data) || (data.sellerId is string && data.sellerId.size() <= 128)) &&
         data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 60 &&
         data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 100 &&
         data.season is string && data.season.size() >= 1 && data.season.size() <= 100 &&
         data.description is string && data.description.size() >= 1 && data.description.size() <= 2000 &&
         data.usageTips is string && data.usageTips.size() >= 1 && data.usageTips.size() <= 1000 &&
         (!('badge' in data) || (data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 30)) &&
-        data.visualStyle in ['SEEDS_PACK', 'FERTILIZER_BOTTLE', 'TOOLS_SHEARS', 'DRIP_IRRIGATION_3D', 'APPLE_SAPLING_3D', 'AGRO_GREENHOUSE_3D'] &&
+        (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 160000)) &&
+        data.visualStyle in [
+          'SEEDS_PACK', 'FERTILIZER_BOTTLE', 'TOOLS_SHEARS', 'HERO_FARM_KIT',
+          'DRIP_IRRIGATION_3D', 'APPLE_SAPLING_3D', 'SOIL_SENSOR_3D',
+          'TOMATO_HARVEST_3D', 'STRAWBERRY_BOX_3D', 'NPK_GRANULES_3D',
+          'WATERMELON_SEEDS_3D', 'BRASS_SPRAYER_3D', 'AGRO_GREENHOUSE_3D'
+        ] &&
         data.flashDeal is bool &&
         data.published is bool &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
@@ -100,6 +113,8 @@ service cloud.firestore {
         data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 1000 &&
         data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 10000 &&
         data.totalSum is int && data.totalSum > 0 && data.totalSum <= 2000000000 &&
+        (!('platformFeeSum' in data) || (data.platformFeeSum is int && data.platformFeeSum >= 0 && data.platformFeeSum <= data.totalSum)) &&
+        (!('sellerIds' in data) || (data.sellerIds is list && data.sellerIds.size() <= 25)) &&
         data.deliveryAddress is string && data.deliveryAddress.size() >= 2 && data.deliveryAddress.size() <= 400 &&
         data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 120 &&
         data.status in ['Yangi buyurtma', 'Tasdiqlandi', 'Yo\'lda', 'Yetkazildi', 'Bekor qilindi'] &&
@@ -112,6 +127,20 @@ service cloud.firestore {
         (!('nasiya' in data && data.nasiya == true) ||
           ('nasiyaFullName' in data && data.nasiyaFullName.size() >= 5 &&
            'nasiyaPhone' in data && data.nasiyaPhone.size() >= 7)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSellerRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 120 &&
+        data.marketName is string && data.marketName.size() >= 2 && data.marketName.size() <= 120 &&
+        data.marketAddress is string && data.marketAddress.size() >= 3 && data.marketAddress.size() <= 300 &&
+        data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 40 &&
+        data.shopImageBase64 is string && data.shopImageBase64.size() <= 160000 &&
+        data.acceptedFeeRule is bool && data.acceptedFeeRule == true &&
+        data.status in ['Kutilmoqda', 'Tasdiqlandi', 'Rad etildi'] &&
+        data.adminNote is string && data.adminNote.size() <= 300 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -137,7 +166,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
         isValidId(productId) &&
         isValidProduct(incoming()) &&
-        isAdmin() &&
+        (isAdmin() || (isApprovedSeller() && (!('sellerId' in incoming()) || incoming().sellerId == request.auth.uid))) &&
         incoming().createdBy == request.auth.uid &&
         incoming().keys().hasAll([
           'name', 'shortSpec', 'categoryId', 'priceSum', 'rating', 'reviewCount',
@@ -147,25 +176,66 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'name', 'shortSpec', 'categoryId', 'priceSum', 'oldPriceSum', 'rating',
-          'reviewCount', 'stockCount', 'sellerName', 'unitLabel', 'origin', 'season',
-          'description', 'usageTips', 'badge', 'visualStyle', 'flashDeal', 'published',
+          'reviewCount', 'stockCount', 'sellerName', 'sellerId', 'unitLabel', 'origin', 'season',
+          'description', 'usageTips', 'badge', 'visualStyle', 'imageBase64', 'flashDeal', 'published',
           'createdBy', 'createdAt', 'updatedAt'
         ]);
 
       allow update: if isSignedIn() &&
         isValidId(productId) &&
         isValidProduct(incoming()) &&
-        isAdmin() &&
+        (isAdmin() || (isApprovedSeller() && existing().createdBy == request.auth.uid && (!('sellerId' in incoming()) || incoming().sellerId == request.auth.uid))) &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'shortSpec', 'categoryId', 'priceSum', 'oldPriceSum', 'rating',
-          'reviewCount', 'stockCount', 'sellerName', 'unitLabel', 'origin', 'season',
-          'description', 'usageTips', 'badge', 'visualStyle', 'flashDeal', 'published',
+          'reviewCount', 'stockCount', 'sellerName', 'sellerId', 'unitLabel', 'origin', 'season',
+          'description', 'usageTips', 'badge', 'visualStyle', 'imageBase64', 'flashDeal', 'published',
           'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(productId) && isAdmin();
+      allow delete: if isSignedIn() && isValidId(productId) && (
+        isAdmin() || (isApprovedSeller() && existing().createdBy == request.auth.uid)
+      );
+    }
+
+    match /sellerRequests/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'Kutilmoqda' &&
+        incoming().adminNote == '' &&
+        isValidSellerRequest(incoming()) &&
+        incoming().keys().hasAll([
+          'userId', 'ownerName', 'marketName', 'marketAddress', 'phone',
+          'shopImageBase64', 'acceptedFeeRule', 'status', 'adminNote',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'ownerName', 'marketName', 'marketAddress', 'phone',
+          'shopImageBase64', 'acceptedFeeRule', 'status', 'adminNote',
+          'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidSellerRequest(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])) ||
+          (isOwner(userId) &&
+            existing().status != 'Tasdiqlandi' &&
+            incoming().status == 'Kutilmoqda' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'marketName', 'marketAddress', 'phone',
+              'shopImageBase64', 'acceptedFeeRule', 'status', 'adminNote', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isSignedIn() && isValidId(userId) && isAdmin();
     }
 
     match /users/{userId} {
@@ -255,6 +325,7 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'orderNumber', 'itemsSummary', 'itemCount', 'totalSum',
+          'platformFeeSum', 'sellerIds',
           'deliveryAddress', 'paymentMethod', 'status', 'customerName',
           'customerPhone', 'gpsLocation', 'nasiya', 'nasiyaFullName', 'nasiyaPhone',
           'createdAt', 'updatedAt'

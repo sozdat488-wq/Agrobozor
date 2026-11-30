@@ -1,6 +1,6 @@
 {
-  "name": "AgroVetBozor",
-  "description": "Zamonaviy 3D agro-vet onlayn market: Telegram bot orqali kirish, Direktor rejimi, urug'lar, o'g'itlar, vet-dori va texnikalar do'koni",
+  "name": "AligarAgroVet",
+  "description": "Zamonaviy agro-vet onlayn market va ko'p sotuvchili savdo platformasi: Google va Telegram (@agroroyxatbot) orqali kirish, o'simlik skaneri, do'konlar, Nasiya 0% va Direktor paneli",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

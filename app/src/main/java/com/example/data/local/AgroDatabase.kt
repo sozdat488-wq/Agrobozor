@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
         UserProfileEntity::class,
         AppConfigEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AgroDatabase : RoomDatabase() {

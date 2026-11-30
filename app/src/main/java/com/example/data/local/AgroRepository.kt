@@ -69,6 +69,26 @@ class AgroRepository(
         dao.upsertConfig(current.copy(locationPermissionAsked = true))
     }
 
+    suspend fun markCatalogSeededOnce() {
+        val current = getConfig()
+        if (!current.catalogSeededOnce) {
+            dao.upsertConfig(current.copy(catalogSeededOnce = true))
+        }
+    }
+
+    suspend fun saveTelegramRegistrationDraft(fullName: String, phone: String) {
+        ensureDefaults()
+        val existingProfile = dao.getProfileOnce() ?: return
+        dao.upsertProfile(
+            existingProfile.copy(
+                fullName = fullName.trim().ifBlank { existingProfile.fullName },
+                phone = phone.trim().ifBlank { existingProfile.phone }
+            )
+        )
+    }
+
+    suspend fun getProfileOnce(): UserProfileEntity? = dao.getProfileOnce()
+
     suspend fun pingServer(url: String): Result<String> = api.ping(url)
 
     suspend fun verifyTelegramCode(code: String): Result<TelegramVerifyResult> {

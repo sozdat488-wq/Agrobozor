@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -53,6 +55,7 @@ import com.example.ui.theme.AgroEmerald
 import com.example.ui.theme.AgroGold
 import com.example.ui.theme.AgroGoldDark
 import com.example.ui.theme.AgroGoldSoft
+import com.example.util.ImageCodec
 
 @Composable
 fun AgroProductCard(
@@ -83,19 +86,33 @@ fun AgroProductCard(
                 .fillMaxWidth()
                 .padding(10.dp)
         ) {
-            // 3D Product Visual Frame
+            // 3D Product Visual or Uploaded Photo Frame
+            val decodedPhoto = androidx.compose.runtime.remember(product.imageBase64) {
+                ImageCodec.decodeDataUriToImageBitmap(product.imageBase64)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.06f)
             ) {
-                Product3DVisual(
-                    visualStyle = product.visualStyle,
-                    accentColor = product.category.accentColor,
-                    softColor = product.category.softColor,
-                    contentDescription = product.name,
-                    modifier = Modifier.matchParentSize()
-                )
+                if (decodedPhoto != null) {
+                    Image(
+                        bitmap = decodedPhoto,
+                        contentDescription = product.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                } else {
+                    Product3DVisual(
+                        visualStyle = product.visualStyle,
+                        accentColor = product.category.accentColor,
+                        softColor = product.category.softColor,
+                        contentDescription = product.name,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
 
                 // Top-left discount or status pill
                 val pillText = when {

@@ -111,7 +111,10 @@ data class AgroProduct(
     val badge: String? = null,
     val visualStyle: ProductVisualStyle,
     val isFlashDeal: Boolean = false,
-    val flashSoldPercent: Float = 0.72f
+    val flashSoldPercent: Float = 0.72f,
+    val sellerId: String = "",
+    val createdBy: String = "",
+    val imageBase64: String = ""
 ) {
     val discountPercent: Int
         get() = if (oldPriceSum != null && oldPriceSum > priceSum) {

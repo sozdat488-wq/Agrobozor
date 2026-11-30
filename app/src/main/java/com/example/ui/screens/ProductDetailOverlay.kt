@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -66,6 +68,7 @@ import com.example.ui.theme.AgroEmerald
 import com.example.ui.theme.AgroGold
 import com.example.ui.theme.AgroGoldDark
 import com.example.ui.theme.AgroGoldSoft
+import com.example.util.ImageCodec
 
 @Composable
 fun ProductDetailOverlay(
@@ -275,14 +278,26 @@ fun ProductDetailOverlay(
                         .fillMaxWidth()
                         .height(276.dp)
                 ) {
+                    val decodedPhoto = remember(product.imageBase64) {
+                        ImageCodec.decodeDataUriToImageBitmap(product.imageBase64)
+                    }
                     Box(modifier = Modifier.fillMaxSize()) {
-                        Interactive3DProductStage(
-                            visualStyle = product.visualStyle,
-                            accentColor = product.category.accentColor,
-                            softColor = product.category.softColor,
-                            contentDescription = product.name,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        if (decodedPhoto != null) {
+                            Image(
+                                bitmap = decodedPhoto,
+                                contentDescription = product.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Interactive3DProductStage(
+                                visualStyle = product.visualStyle,
+                                accentColor = product.category.accentColor,
+                                softColor = product.category.softColor,
+                                contentDescription = product.name,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
 
                         if (product.discountPercent > 0) {
                             Surface(
