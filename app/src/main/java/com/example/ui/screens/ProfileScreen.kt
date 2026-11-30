@@ -24,21 +24,27 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.Tactile3DCard
@@ -57,6 +64,7 @@ import com.example.ui.theme.AgroEmeraldDark
 import com.example.ui.theme.AgroGold
 import com.example.ui.viewmodel.AgroUiState
 import com.example.ui.viewmodel.ThemeMode
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(
@@ -71,11 +79,16 @@ fun ProfileScreen(
     onSaveServerConfig: (url: String, username: String, phone: String) -> Unit,
     onTestServer: (String) -> Unit,
     onLinkGoogleAccount: () -> Unit = {},
+    onUnlockAdminWithCode: suspend (String) -> Result<Boolean> = { Result.failure(IllegalStateException("Sozlanmagan")) },
     onLogout: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showServerDialog by remember { mutableStateOf(false) }
+    var showAdminUnlockDialog by remember { mutableStateOf(false) }
+    var adminCodeInput by remember { mutableStateOf("") }
+    var adminCodeError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -377,11 +390,26 @@ fun ProfileScreen(
                             testTag = "profile_seller_btn"
                         )
                     }
+                    if (!uiState.isDirector) {
+                        ProfileMenuTile(
+                            icon = Icons.Filled.Key,
+                            title = "Direktor panelini ochish",
+                            subtitle = "Maxfiy admin kodi orqali boshqaruvga kirish",
+                            badgeText = null,
+                            onClick = {
+                                adminCodeInput = ""
+                                adminCodeError = null
+                                showAdminUnlockDialog = true
+                            },
+                            tintColor = AgroGoldDarkCompat,
+                            testTag = "profile_unlock_admin_btn"
+                        )
+                    }
                     if (uiState.currentUserId.isBlank()) {
                         ProfileMenuTile(
                             icon = Icons.Filled.CloudDone,
                             title = "Google hisobni ulash (Ixtiyoriy)",
-                            subtitle = "Bulut sinxronizatsiyasi, do'kon ochish va Direktor paneli uchun",
+                            subtitle = "Bulut sinxronizatsiyasi va sotuvchi kabineti uchun",
                             badgeText = null,
                             onClick = onLinkGoogleAccount,
                             tintColor = AgroEmerald,
@@ -464,6 +492,64 @@ fun ProfileScreen(
             onSave = { url, user, phone ->
                 onSaveServerConfig(url, user, phone)
                 showServerDialog = false
+            }
+        )
+    }
+
+    if (showAdminUnlockDialog) {
+        AlertDialog(
+            onDismissRequest = { showAdminUnlockDialog = false },
+            title = { Text("Direktor paneliga kirish", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Admin panelini ochish uchun maxfiy kodingizni kiriting.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = adminCodeInput,
+                        onValueChange = {
+                            adminCodeInput = it
+                            adminCodeError = null
+                        },
+                        label = { Text("Maxfiy admin kodi") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_admin_code_input")
+                    )
+                    if (adminCodeError != null) {
+                        Text(
+                            text = adminCodeError.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AgroCoral,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val res = onUnlockAdminWithCode(adminCodeInput)
+                            res.onSuccess {
+                                showAdminUnlockDialog = false
+                            }.onFailure { err ->
+                                adminCodeError = err.message ?: "Kod noto'g'ri!"
+                            }
+                        }
+                    }
+                ) {
+                    Text("Ochish")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdminUnlockDialog = false }) {
+                    Text("Bekor qilish")
+                }
             }
         )
     }

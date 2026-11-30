@@ -1,14 +1,11 @@
 package com.example.ui.viewmodel
 
 import android.graphics.Bitmap
+import android.util.Base64
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
+import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -18,7 +15,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
 private const val TAG = "PlantScannerVM"
@@ -41,42 +45,11 @@ sealed interface PlantScannerUiState {
 
 class PlantScannerViewModel : ViewModel() {
 
-    private val diagnosisSchema = Schema.obj(
-        properties = mapOf(
-            "isPlantOrProduce" to Schema.boolean(
-                description = "True ONLY if the main subject in the image is a flower, plant, leaf, tree, fruit, vegetable, crop, or seedling. False for anything else (people, cars, electronics, furniture, animals, screenshots, walls, text, etc.)."
-            ),
-            "detectedSubject" to Schema.string(
-                description = "Short Uzbek name of what is shown in the photo."
-            ),
-            "category" to Schema.string(
-                description = "One of: Gul, O'simlik, Meva, Sabzavot, Daraxt, Boshqa"
-            ),
-            "healthStatus" to Schema.string(
-                description = "Health/disease/pest status in Uzbek if isPlantOrProduce is true; empty string otherwise.",
-                nullable = true
-            ),
-            "careAdvice" to Schema.string(
-                description = "If isPlantOrProduce is true: practical Uzbek explanation of what plant/fruit it is, what is wrong if any, and exact care/fertilizer/treatment steps. If false: 'Bu boshqa narsa! Menga gul, o\\'simlik, meva va daraxt rasmini yuboring.'"
-            ),
-            "recommendedCategory" to Schema.string(
-                description = "Optional AgroVet catalog category in Uzbek: O'g'itlar, Urug'lar, Ko'chatlar, Sug'orish, Texnika, Vet dori, or empty",
-                nullable = true
-            )
-        ),
-        optionalProperties = listOf("healthStatus", "recommendedCategory")
-    )
-
-    private val model by lazy {
-        val config = generationConfig {
-            responseMimeType = "application/json"
-            responseSchema = diagnosisSchema
-        }
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = config
-        )
-    }
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
 
     private val _uiState = MutableStateFlow<PlantScannerUiState>(PlantScannerUiState.Idle)
     val uiState: StateFlow<PlantScannerUiState> = _uiState.asStateFlow()
@@ -86,11 +59,24 @@ class PlantScannerViewModel : ViewModel() {
     }
 
     fun analyzeImage(bitmap: Bitmap) {
+        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
+            .takeUnless { it == "GEMINI_API_KEY_DEFAULT_VALUE" }
+            .orEmpty()
+        if (apiKey.isEmpty()) {
+            _uiState.value = PlantScannerUiState.Error(
+                "Gemini API kaliti kiritilmagan. AI Studio Secrets (yoki GitHub Secrets) bo'limida GEMINI_API_KEY ni kiriting."
+            )
+            return
+        }
+
         viewModelScope.launch {
             _uiState.value = PlantScannerUiState.Loading
             try {
-                val preparedBitmap = withContext(Dispatchers.Default) {
-                    scaleDownBitmap(bitmap, maxDim = 1024)
+                val base64Jpeg = withContext(Dispatchers.Default) {
+                    val prepared = scaleDownBitmap(bitmap, maxDim = 1024)
+                    val out = ByteArrayOutputStream()
+                    prepared.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                 }
 
                 val promptText = """
@@ -105,22 +91,11 @@ class PlantScannerViewModel : ViewModel() {
                        - recommendedCategory: agar mos kelsa quyidagilardan birini yoz: "O'g'itlar", "Urug'lar", "Ko'chatlar", "Sug'orish", "Texnika", aks holda bo'sh qoldir.
                 """.trimIndent()
 
-                val response = withTimeout(60_000L) {
-                    model.generateContent(
-                        content {
-                            image(preparedBitmap)
-                            text(promptText)
-                        }
-                    )
+                val responseJsonText = withTimeout(60_000L) {
+                    callGeminiVisionApi(apiKey = apiKey, base64Jpeg = base64Jpeg, prompt = promptText)
                 }
 
-                val jsonString = response.text
-                if (jsonString.isNullOrBlank()) {
-                    _uiState.value = PlantScannerUiState.Error("AI javobi bo'sh qaytdi. Qayta urinib ko'ring.")
-                    return@launch
-                }
-
-                val json = JSONObject(jsonString)
+                val json = JSONObject(responseJsonText)
                 val isPlant = json.optBoolean("isPlantOrProduce", false)
                 val detected = json.optString("detectedSubject", "").trim()
                 val category = json.optString("category", if (isPlant) "O'simlik" else "Boshqa").trim()
@@ -152,11 +127,101 @@ class PlantScannerViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Firebase AI plant analysis failed", e)
+                Log.e(TAG, "Gemini REST plant analysis failed", e)
                 _uiState.value = PlantScannerUiState.Error(
                     e.localizedMessage ?: "Rasmni tahlil qilishda xatolik yuz berdi."
                 )
             }
+        }
+    }
+
+    private suspend fun callGeminiVisionApi(
+        apiKey: String,
+        base64Jpeg: String,
+        prompt: String
+    ): String = withContext(Dispatchers.IO) {
+        val schema = JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject().apply {
+                    put("isPlantOrProduce", JSONObject().put("type", "BOOLEAN"))
+                    put("detectedSubject", JSONObject().put("type", "STRING"))
+                    put("category", JSONObject().put("type", "STRING"))
+                    put("healthStatus", JSONObject().put("type", "STRING"))
+                    put("careAdvice", JSONObject().put("type", "STRING"))
+                    put("recommendedCategory", JSONObject().put("type", "STRING"))
+                }
+            )
+            put(
+                "required",
+                JSONArray().apply {
+                    put("isPlantOrProduce")
+                    put("detectedSubject")
+                    put("category")
+                    put("careAdvice")
+                }
+            )
+        }
+
+        val requestPayload = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put(
+                            "parts",
+                            JSONArray()
+                                .put(JSONObject().put("text", prompt))
+                                .put(
+                                    JSONObject().put(
+                                        "inline_data",
+                                        JSONObject()
+                                            .put("mime_type", "image/jpeg")
+                                            .put("data", base64Jpeg)
+                                    )
+                                )
+                        )
+                    }
+                )
+            )
+            put(
+                "generationConfig",
+                JSONObject()
+                    .put("responseMimeType", "application/json")
+                    .put("responseSchema", schema)
+            )
+        }
+
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+        val body = requestPayload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val request = Request.Builder()
+            .url(url)
+            .post(body)
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val apiMsg = runCatching {
+                    JSONObject(rawBody).optJSONObject("error")?.optString("message")
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                throw IllegalStateException(
+                    apiMsg ?: "Gemini API xatosi (${response.code}). API kalitini tekshiring."
+                )
+            }
+            val root = JSONObject(rawBody)
+            val text = root.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                .orEmpty()
+            if (text.isBlank()) {
+                throw IllegalStateException("AI javobi bo'sh qaytdi. Qayta urinib ko'ring.")
+            }
+            text
         }
     }
 

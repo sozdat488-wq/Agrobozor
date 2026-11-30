@@ -1,11 +1,16 @@
 package com.example.data.local
 
+import com.example.BuildConfig
 import com.example.data.model.AgroCatalogData
 import com.example.data.model.AgroProduct
 import com.example.data.remote.AgroApiClient
 import com.example.data.remote.BotStats
 import com.example.data.remote.TelegramVerifyResult
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class AgroRepository(
     private val dao: AgroDao,
@@ -24,12 +29,15 @@ class AgroRepository(
 
     fun observeConfig(): Flow<AppConfigEntity?> = dao.observeConfig()
 
+    fun observeLocalProducts(): Flow<List<AgroProduct>> =
+        dao.observeLocalProducts().map { entities -> entities.map { it.toAgroProduct() } }
+
     suspend fun ensureDefaults() {
         if (dao.getProfileOnce() == null) {
             dao.upsertProfile(
                 UserProfileEntity(
                     id = 1,
-                    fullName = "Azizbek Karimov",
+                    fullName = "AligarAgroVet Mijoz",
                     phone = "+998 90 123 45 67",
                     region = AgroCatalogData.regions.first(),
                     address = AgroCatalogData.STORE_BASE_ADDRESS,
@@ -38,8 +46,10 @@ class AgroRepository(
                 )
             )
         }
-        if (dao.getConfigOnce() == null) {
-            dao.upsertConfig(AppConfigEntity())
+        val existingConfig = dao.getConfigOnce() ?: AppConfigEntity().also { dao.upsertConfig(it) }
+        if (!existingConfig.catalogSeededOnce && dao.countLocalProducts() == 0) {
+            dao.upsertLocalProducts(fallbackCatalog.map { it.toLocalEntity() })
+            dao.upsertConfig(existingConfig.copy(catalogSeededOnce = true))
         }
     }
 
@@ -87,15 +97,80 @@ class AgroRepository(
         )
     }
 
-    suspend fun completePhoneRegistration(fullName: String, phone: String) {
+    suspend fun completePhoneRegistration(
+        fullName: String,
+        phone: String,
+        secretAdminCode: String = ""
+    ): Result<Boolean> {
+        val cleanSecret = secretAdminCode.trim()
+        if (cleanSecret.isNotEmpty()) {
+            val verifyRes = verifyOrClaimAdminSecret(cleanSecret)
+            if (verifyRes.isFailure) {
+                return verifyRes
+            }
+        }
         saveTelegramRegistrationDraft(fullName, phone)
         val cfg = getConfig()
         dao.upsertConfig(cfg.copy(phoneRegistered = true))
+        return Result.success(cleanSecret.isNotEmpty())
+    }
+
+    suspend fun verifyOrClaimAdminSecret(secretInput: String): Result<Boolean> {
+        val candidate = secretInput.trim()
+        if (candidate.length < 4) {
+            return Result.failure(IllegalArgumentException("Maxfiy admin kodi kamida 4 ta belgidan iborat bo'lishi kerak."))
+        }
+        val cfg = getConfig()
+        val envSecret = BuildConfig.ADMIN_ACCESS_CODE.trim()
+            .takeUnless { it == "ADMIN_ACCESS_CODE_DEFAULT_VALUE" }
+            .orEmpty()
+        if (envSecret.isNotEmpty()) {
+            val matches = MessageDigest.isEqual(
+                candidate.toByteArray(StandardCharsets.UTF_8),
+                envSecret.toByteArray(StandardCharsets.UTF_8)
+            )
+            return if (matches) {
+                dao.upsertConfig(cfg.copy(isAdmin = true))
+                Result.success(true)
+            } else {
+                Result.failure(IllegalArgumentException("Maxfiy admin kodi noto'g'ri!"))
+            }
+        }
+
+        val storedHash = cfg.adminPasscodeHash
+        if (storedHash.isBlank()) {
+            val salt = generateHexSalt()
+            val digest = sha256Hex("$salt:$candidate")
+            dao.upsertConfig(
+                cfg.copy(
+                    adminPasscodeHash = "$salt:$digest",
+                    isAdmin = true
+                )
+            )
+            return Result.success(true)
+        }
+
+        val parts = storedHash.split(":", limit = 2)
+        if (parts.size != 2) {
+            return Result.failure(IllegalStateException("Admin kodi sozlamasini qayta o'rnatish kerak."))
+        }
+        val expectedHex = parts[1]
+        val actualHex = sha256Hex("${parts[0]}:$candidate")
+        val matches = MessageDigest.isEqual(
+            actualHex.toByteArray(StandardCharsets.UTF_8),
+            expectedHex.toByteArray(StandardCharsets.UTF_8)
+        )
+        return if (matches) {
+            dao.upsertConfig(cfg.copy(isAdmin = true))
+            Result.success(true)
+        } else {
+            Result.failure(IllegalArgumentException("Maxfiy admin kodi noto'g'ri!"))
+        }
     }
 
     suspend fun logoutPhoneSession() {
         val cfg = getConfig()
-        dao.upsertConfig(cfg.copy(phoneRegistered = false))
+        dao.upsertConfig(cfg.copy(phoneRegistered = false, isAdmin = false))
     }
 
     suspend fun getProfileOnce(): UserProfileEntity? = dao.getProfileOnce()
@@ -142,40 +217,74 @@ class AgroRepository(
         if (cfg.botApiUrl.isBlank()) {
             return Result.failure(IllegalStateException("Server URL kiritilmagan"))
         }
-        return api.fetchProducts(cfg.botApiUrl)
+        val res = api.fetchProducts(cfg.botApiUrl)
+        res.onSuccess { list ->
+            if (list.isNotEmpty()) {
+                dao.upsertLocalProducts(list.map { it.toLocalEntity() })
+            }
+        }
+        return res
     }
 
-    suspend fun adminSaveProduct(product: AgroProduct): Result<Unit> {
-        val cfg = getConfig()
-        if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
-            return Result.failure(IllegalStateException("Avval serverga Telegram orqali kiring"))
+    suspend fun saveLocalProduct(product: AgroProduct): Result<Unit> {
+        val fixed = if (product.id.isBlank()) {
+            product.copy(id = "local_${System.currentTimeMillis()}")
+        } else {
+            product
         }
-        return api.adminSaveProduct(cfg.botApiUrl, cfg.sessionToken, product)
+        dao.upsertLocalProduct(fixed.toLocalEntity())
+        markCatalogSeededOnce()
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isNotBlank() && cfg.sessionToken.isNotBlank()) {
+            api.adminSaveProduct(cfg.botApiUrl, cfg.sessionToken, fixed)
+        }
+        return Result.success(Unit)
     }
 
-    suspend fun adminDeleteProduct(productId: String): Result<Unit> {
+    suspend fun deleteLocalProduct(productId: String): Result<Unit> {
+        markCatalogSeededOnce()
+        dao.deleteLocalProduct(productId)
         val cfg = getConfig()
-        if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
-            return Result.failure(IllegalStateException("Avval serverga Telegram orqali kiring"))
+        if (cfg.botApiUrl.isNotBlank() && cfg.sessionToken.isNotBlank()) {
+            api.adminDeleteProduct(cfg.botApiUrl, cfg.sessionToken, productId)
         }
-        return api.adminDeleteProduct(cfg.botApiUrl, cfg.sessionToken, productId)
+        return Result.success(Unit)
     }
+
+    suspend fun seedLocalCatalogIfEmpty(): Int {
+        val count = dao.countLocalProducts()
+        if (count > 0) return 0
+        dao.upsertLocalProducts(fallbackCatalog.map { it.toLocalEntity() })
+        markCatalogSeededOnce()
+        return fallbackCatalog.size
+    }
+
+    suspend fun updateLocalOrderStatus(orderKey: String, status: String): Result<Unit> {
+        dao.updateOrderStatusByNumber(orderKey, status)
+        orderKey.toLongOrNull()?.let { id ->
+            dao.updateOrderStatusById(id, status)
+        }
+        val cfg = getConfig()
+        if (cfg.botApiUrl.isNotBlank() && cfg.sessionToken.isNotBlank()) {
+            api.adminUpdateOrderStatus(cfg.botApiUrl, cfg.sessionToken, orderKey, status)
+        }
+        return Result.success(Unit)
+    }
+
+    suspend fun adminSaveProduct(product: AgroProduct): Result<Unit> = saveLocalProduct(product)
+
+    suspend fun adminDeleteProduct(productId: String): Result<Unit> = deleteLocalProduct(productId)
 
     suspend fun fetchRemoteOrders(): Result<List<OrderEntity>> {
         val cfg = getConfig()
         if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
-            return Result.failure(IllegalStateException("Avval serverga Telegram orqali kiring"))
+            return Result.failure(IllegalStateException("Server URL kiritilmagan"))
         }
         return api.fetchOrders(cfg.botApiUrl, cfg.sessionToken)
     }
 
-    suspend fun adminUpdateOrderStatus(orderNumber: String, status: String): Result<Unit> {
-        val cfg = getConfig()
-        if (cfg.botApiUrl.isBlank() || cfg.sessionToken.isBlank()) {
-            return Result.failure(IllegalStateException("Avval serverga kiring"))
-        }
-        return api.adminUpdateOrderStatus(cfg.botApiUrl, cfg.sessionToken, orderNumber, status)
-    }
+    suspend fun adminUpdateOrderStatus(orderNumber: String, status: String): Result<Unit> =
+        updateLocalOrderStatus(orderNumber, status)
 
     suspend fun fetchAdminStats(): Result<BotStats> {
         val cfg = getConfig()
@@ -226,7 +335,6 @@ class AgroRepository(
         address: String,
         farmType: String
     ) {
-        val existing = dao.getProfileOnce()
         dao.upsertProfile(
             UserProfileEntity(
                 id = 1,
@@ -305,5 +413,17 @@ class AgroRepository(
         dao.insertOrder(orderEntity)
         dao.clearCart()
         return Result.success(orderEntity.orderNumber)
+    }
+
+    private fun generateHexSalt(): String {
+        val bytes = ByteArray(16)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 }

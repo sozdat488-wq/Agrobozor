@@ -39,17 +39,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -76,9 +80,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.AppConfigEntity
 import com.example.ui.auth.onGoogleSignInClicked
@@ -87,13 +94,17 @@ import com.example.ui.theme.AgroCoral
 import com.example.ui.theme.AgroEmerald
 import com.example.ui.theme.AgroEmeraldDark
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun GoogleAuthScreen(
     config: AppConfigEntity = AppConfigEntity(),
+    isFirebaseAvailable: Boolean = true,
     onAuthSuccess: () -> Unit,
     onShowOnboarding: () -> Unit,
-    onPhoneRegister: (fullName: String, phone: String) -> Unit = { _, _ -> },
+    onPhoneRegister: suspend (fullName: String, phone: String, secretAdminCode: String) -> Result<Boolean> = { _, _, _ ->
+        Result.success(false)
+    },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -101,10 +112,14 @@ fun GoogleAuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
+    var isSubmittingPhone by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var fullName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var adminSecret by remember { mutableStateOf("") }
+    var showSecretField by remember { mutableStateOf(false) }
+    var secretVisible by remember { mutableStateOf(false) }
     var topValidationError by remember { mutableStateOf<String?>(null) }
 
     var entered by remember { mutableStateOf(false) }
@@ -137,6 +152,7 @@ fun GoogleAuthScreen(
     fun validateAndEnter() {
         val cleanName = fullName.trim()
         val cleanPhone = phone.trim()
+        val cleanSecret = adminSecret.trim()
         when {
             cleanName.isEmpty() || cleanPhone.isEmpty() -> {
                 topValidationError = "Iltimos, ism va telefon raqamingizni to'liq kiriting!"
@@ -149,8 +165,16 @@ fun GoogleAuthScreen(
             }
             else -> {
                 topValidationError = null
-                onPhoneRegister(cleanName, cleanPhone)
-                onAuthSuccess()
+                isSubmittingPhone = true
+                scope.launch {
+                    val res = onPhoneRegister(cleanName, cleanPhone, cleanSecret)
+                    isSubmittingPhone = false
+                    res.onSuccess {
+                        onAuthSuccess()
+                    }.onFailure { err ->
+                        topValidationError = err.message ?: "Maxfiy admin kodi noto'g'ri!"
+                    }
+                }
             }
         }
     }
@@ -330,9 +354,65 @@ fun GoogleAuthScreen(
                                 .testTag("auth_phone_input")
                         )
 
+                        TextButton(
+                            onClick = { showSecretField = !showSecretField },
+                            modifier = Modifier
+                                .align(Alignment.Start)
+                                .testTag("toggle_admin_secret_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AdminPanelSettings,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (showSecretField) "Admin maxfiy kodini yashirish" else "Direktor / Admin kodi bilan kirish",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showSecretField) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(
+                                    value = adminSecret,
+                                    onValueChange = {
+                                        adminSecret = it
+                                        if (topValidationError != null) topValidationError = null
+                                    },
+                                    label = { Text("Maxfiy admin kodi (ixtiyoriy)") },
+                                    placeholder = { Text("Direktor maxfiy kodi") },
+                                    leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                                    trailingIcon = {
+                                        IconButton(onClick = { secretVisible = !secretVisible }) {
+                                            Icon(
+                                                imageVector = if (secretVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                contentDescription = "Kodni ko'rsatish"
+                                            )
+                                        }
+                                    },
+                                    visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_admin_secret_input")
+                                )
+                                val hasEnvAdminCode = BuildConfig.ADMIN_ACCESS_CODE.isNotBlank() &&
+                                    BuildConfig.ADMIN_ACCESS_CODE.trim() != "ADMIN_ACCESS_CODE_DEFAULT_VALUE"
+                                if (!hasEnvAdminCode && config.adminPasscodeHash.isBlank()) {
+                                    Text(
+                                        text = "Birinchi marta kirishda bu maydonga o'zingiz xohlagan kamida 4 belgili maxfiy admin kodini o'rnatishingiz mumkin.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
                         Button(
                             onClick = { validateAndEnter() },
-                            enabled = !isLoading,
+                            enabled = !isLoading && !isSubmittingPhone,
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
@@ -343,17 +423,25 @@ fun GoogleAuthScreen(
                                 .height(54.dp)
                                 .testTag("phone_register_enter_btn")
                         ) {
-                            Text(
-                                text = "Ilovaga kirish",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (isSubmittingPhone) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = "Ilovaga kirish",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
@@ -369,53 +457,55 @@ fun GoogleAuthScreen(
                             subtitle = "Buyurtmangiz ism va telefon raqamingiz bilan adminga boradi"
                         )
                         FeatureBullet(
-                            icon = Icons.Filled.VerifiedUser,
-                            title = "Direktor va Sotuvchilar uchun",
-                            subtitle = "Istasangiz Google hisobingizni ham ulashingiz mumkin"
+                            icon = Icons.Filled.AdminPanelSettings,
+                            title = "Direktor paneli (Maxfiy kod)",
+                            subtitle = "Admin kodi kiritilganda mahsulot va buyurtmalar boshqaruvi ochiladi"
                         )
 
-                        AnimatedVisibility(visible = errorMessage != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = AgroCoral.copy(alpha = 0.12f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = errorMessage.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AgroCoral,
-                                    modifier = Modifier.padding(10.dp)
-                                )
+                        if (isFirebaseAvailable) {
+                            AnimatedVisibility(visible = errorMessage != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = AgroCoral.copy(alpha = 0.12f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = errorMessage.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AgroCoral,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
                             }
-                        }
 
-                        OutlinedButton(
-                            onClick = { launchGoogleFlow() },
-                            enabled = !isLoading,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("google_sign_in_btn")
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Login,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Google hisob orqali bulutga ulash",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            OutlinedButton(
+                                onClick = { launchGoogleFlow() },
+                                enabled = !isLoading && !isSubmittingPhone,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("google_sign_in_btn")
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Login,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Google hisob orqali bulutga ulash",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

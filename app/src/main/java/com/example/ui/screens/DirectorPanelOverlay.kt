@@ -209,7 +209,7 @@ fun DirectorPanelOverlay(
                         contentPadding = PaddingValues(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (uiState.onlineProductsCount == 0) {
+                        if (uiState.currentUserId.isNotBlank() && uiState.onlineProductsCount == 0) {
                             item {
                                 Tactile3DCard(cornerRadius = 18.dp, elevation = 4.dp) {
                                     Column(

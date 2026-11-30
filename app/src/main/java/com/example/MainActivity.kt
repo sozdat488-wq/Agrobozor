@@ -76,7 +76,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
@@ -87,7 +86,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.local.AgroDatabase
 import com.example.data.local.AgroRepository
-import com.example.data.local.AppConfigEntity
 import com.example.data.remote.FirestoreRepository
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.authStateFlow
@@ -119,9 +117,11 @@ import com.example.ui.viewmodel.MainTab
 import com.example.ui.viewmodel.ThemeMode
 import com.example.util.AgroNotificationHelper
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -132,60 +132,26 @@ class MainActivity : ComponentActivity() {
         val isFirebaseReady = configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
-            if (!isFirebaseReady) {
-                AgroBozorTheme(darkTheme = isSystemInDarkTheme()) {
-                    Scaffold(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        contentWindowInsets = WindowInsets.safeDrawing
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.errorContainer
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = "AligarAgroVet",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                    Text(
-                                        text = "Firebase sozlanmagan (google-services.json fayli APK ichida topilmadi). GitHub Repository Secrets bo'limida GOOGLE_SERVICES_JSON to'g'ri saqlanganini tekshirib, APK'ni qayta yig'ing.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                return@setContent
-            }
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
             val dao = remember(context) { AgroDatabase.getInstance(context.applicationContext).agroDao() }
             val localRepo = remember(dao) { AgroRepository(dao) }
             val config by localRepo.observeConfig().collectAsStateWithLifecycle(initialValue = null)
-            val currentUser by remember { Firebase.auth.authStateFlow() }
-                .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+            val currentUser by remember(isFirebaseReady) {
+                if (isFirebaseReady) {
+                    Firebase.auth.authStateFlow()
+                } else {
+                    flowOf<FirebaseUser?>(null)
+                }
+            }.collectAsStateWithLifecycle(
+                initialValue = if (isFirebaseReady) Firebase.auth.currentUser else null
+            )
 
             val credentialManager = remember(context) { CredentialManager.create(context) }
 
-            LaunchedEffect(Unit) {
+            LaunchedEffect(isFirebaseReady) {
                 localRepo.ensureDefaults()
-                if (Firebase.auth.currentUser == null) {
+                if (isFirebaseReady && Firebase.auth.currentUser == null) {
                     attemptAutoSignIn(
                         context = context,
                         credentialManager = credentialManager,
@@ -214,6 +180,7 @@ class MainActivity : ComponentActivity() {
                     currentUser == null && !loadedConfig.phoneRegistered -> {
                         GoogleAuthScreen(
                             config = loadedConfig,
+                            isFirebaseAvailable = isFirebaseReady,
                             onAuthSuccess = {},
                             onShowOnboarding = {
                                 scope.launch {
@@ -221,17 +188,15 @@ class MainActivity : ComponentActivity() {
                                     dao.upsertConfig(cur.copy(onboardingDone = false))
                                 }
                             },
-                            onPhoneRegister = { fullName, phone ->
-                                scope.launch {
-                                    localRepo.completePhoneRegistration(fullName, phone)
-                                }
+                            onPhoneRegister = { fullName, phone, secretAdminCode ->
+                                localRepo.completePhoneRegistration(fullName, phone, secretAdminCode)
                             }
                         )
                     }
 
                     else -> {
                         val userSnapshot = currentUser
-                        val sessionKey = userSnapshot?.uid ?: "phone_local"
+                        val sessionKey = "${userSnapshot?.uid ?: "phone_local"}_$isFirebaseReady"
                         key(sessionKey) {
                             val appContext = context.applicationContext
                             val viewModel: AgroViewModel = viewModel(
@@ -241,9 +206,13 @@ class MainActivity : ComponentActivity() {
                                         val app = checkNotNull(this[APPLICATION_KEY]) {
                                             "APPLICATION_KEY missing from CreationExtras"
                                         }
-                                        val databaseId = app.getString(R.string.firestore_database_id)
-                                        val db = FirebaseFirestore.getInstance(databaseId)
-                                        val fsRepo = FirestoreRepository(db)
+                                        val fsRepo = if (isFirebaseReady) {
+                                            val databaseId = app.getString(R.string.firestore_database_id)
+                                            val db = FirebaseFirestore.getInstance(databaseId)
+                                            FirestoreRepository(db)
+                                        } else {
+                                            null
+                                        }
                                         val resolver: suspend (Double, Double) -> Pair<String, String> = { lat, lon ->
                                             resolveCoordinatesToAddress(appContext, lat, lon)
                                         }
@@ -277,28 +246,38 @@ class MainActivity : ComponentActivity() {
                                     viewModel = viewModel,
                                     uiState = uiState,
                                     onLinkGoogleAccount = {
-                                        onGoogleSignInClicked(
-                                            context = context,
-                                            credentialManager = credentialManager,
-                                            onAuthSuccess = {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Google hisob muvaffaqiyatli ulandi!",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            },
-                                            onAuthError = { msg ->
-                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                            },
-                                            scope = scope
-                                        )
+                                        if (!isFirebaseReady) {
+                                            Toast.makeText(
+                                                context,
+                                                "Google ulash uchun GOOGLE_SERVICES_JSON hali sozlanmagan",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } else {
+                                            onGoogleSignInClicked(
+                                                context = context,
+                                                credentialManager = credentialManager,
+                                                onAuthSuccess = {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Google hisob muvaffaqiyatli ulandi!",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                },
+                                                onAuthError = { msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                },
+                                                scope = scope
+                                            )
+                                        }
                                     },
                                     onLogout = {
                                         scope.launch { localRepo.logoutPhoneSession() }
-                                        signOutFirebase(
-                                            credentialManager = credentialManager,
-                                            scope = scope
-                                        )
+                                        if (isFirebaseReady) {
+                                            signOutFirebase(
+                                                credentialManager = credentialManager,
+                                                scope = scope
+                                            )
+                                        }
                                     }
                                 )
                             }
@@ -719,6 +698,7 @@ private fun AgroVetBozorApp(
                                     onSaveServerConfig = viewModel::saveServerConfig,
                                     onTestServer = viewModel::testServerConnection,
                                     onLinkGoogleAccount = onLinkGoogleAccount,
+                                    onUnlockAdminWithCode = viewModel::unlockAdminWithSecret,
                                     onLogout = onLogout,
                                     onSelectTheme = viewModel::setThemeMode
                                 )

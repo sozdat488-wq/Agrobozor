@@ -41,6 +41,12 @@ interface AgroDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrder(order: OrderEntity)
 
+    @Query("UPDATE orders SET status = :status WHERE orderNumber = :orderNumber")
+    suspend fun updateOrderStatusByNumber(orderNumber: String, status: String)
+
+    @Query("UPDATE orders SET status = :status WHERE id = :orderId")
+    suspend fun updateOrderStatusById(orderId: Long, status: String)
+
     @Query("SELECT * FROM user_profile WHERE id = 1 LIMIT 1")
     fun observeProfile(): Flow<UserProfileEntity?>
 
@@ -58,4 +64,19 @@ interface AgroDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertConfig(config: AppConfigEntity)
+
+    @Query("SELECT * FROM local_products ORDER BY updatedAt DESC")
+    fun observeLocalProducts(): Flow<List<LocalProductEntity>>
+
+    @Query("SELECT COUNT(*) FROM local_products")
+    suspend fun countLocalProducts(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalProduct(product: LocalProductEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalProducts(products: List<LocalProductEntity>)
+
+    @Query("DELETE FROM local_products WHERE id = :productId")
+    suspend fun deleteLocalProduct(productId: String)
 }

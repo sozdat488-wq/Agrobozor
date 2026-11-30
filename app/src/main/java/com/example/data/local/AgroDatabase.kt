@@ -11,9 +11,10 @@ import androidx.room.RoomDatabase
         FavoriteEntity::class,
         OrderEntity::class,
         UserProfileEntity::class,
-        AppConfigEntity::class
+        AppConfigEntity::class,
+        LocalProductEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AgroDatabase : RoomDatabase() {

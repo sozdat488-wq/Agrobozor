@@ -2,6 +2,9 @@ package com.example.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.example.data.model.AgroCategory
+import com.example.data.model.AgroProduct
+import com.example.data.model.ProductVisualStyle
 
 @Entity(tableName = "cart_items")
 data class CartItemEntity(
@@ -62,5 +65,83 @@ data class AppConfigEntity(
     val isAdmin: Boolean = false,
     val locationPermissionAsked: Boolean = false,
     val catalogSeededOnce: Boolean = false,
-    val phoneRegistered: Boolean = false
+    val phoneRegistered: Boolean = false,
+    val adminPasscodeHash: String = ""
+)
+
+@Entity(tableName = "local_products")
+data class LocalProductEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val shortSpec: String,
+    val categoryId: String,
+    val priceSum: Long,
+    val oldPriceSum: Long? = null,
+    val rating: Double,
+    val reviewCount: Int,
+    val stockCount: Int,
+    val sellerName: String,
+    val unitLabel: String,
+    val origin: String,
+    val season: String,
+    val description: String,
+    val usageTips: String,
+    val badge: String? = null,
+    val visualStyleName: String,
+    val isFlashDeal: Boolean = false,
+    val flashSoldPercent: Float = 0.72f,
+    val sellerId: String = "",
+    val createdBy: String = "",
+    val imageBase64: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    fun toAgroProduct(): AgroProduct = AgroProduct(
+        id = id,
+        name = name,
+        shortSpec = shortSpec,
+        category = AgroCategory.fromId(categoryId),
+        priceSum = priceSum,
+        oldPriceSum = oldPriceSum,
+        rating = rating,
+        reviewCount = reviewCount,
+        stockCount = stockCount,
+        sellerName = sellerName,
+        unitLabel = unitLabel,
+        origin = origin,
+        season = season,
+        description = description,
+        usageTips = usageTips,
+        badge = badge,
+        visualStyle = ProductVisualStyle.fromName(visualStyleName),
+        isFlashDeal = isFlashDeal,
+        flashSoldPercent = flashSoldPercent,
+        sellerId = sellerId,
+        createdBy = createdBy,
+        imageBase64 = imageBase64
+    )
+}
+
+fun AgroProduct.toLocalEntity(): LocalProductEntity = LocalProductEntity(
+    id = id,
+    name = name,
+    shortSpec = shortSpec,
+    categoryId = category.id,
+    priceSum = priceSum,
+    oldPriceSum = oldPriceSum,
+    rating = rating,
+    reviewCount = reviewCount,
+    stockCount = stockCount,
+    sellerName = sellerName,
+    unitLabel = unitLabel,
+    origin = origin,
+    season = season,
+    description = description,
+    usageTips = usageTips,
+    badge = badge,
+    visualStyleName = visualStyle.name,
+    isFlashDeal = isFlashDeal,
+    flashSoldPercent = flashSoldPercent,
+    sellerId = sellerId,
+    createdBy = createdBy,
+    imageBase64 = imageBase64
 )

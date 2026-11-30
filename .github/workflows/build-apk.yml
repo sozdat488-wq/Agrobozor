@@ -61,6 +61,19 @@ jobs:
             fi
           fi
 
+      - name: Prepare app secrets (.env)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || vars.GEMINI_API_KEY }}
+          ADMIN_ACCESS_CODE: ${{ secrets.ADMIN_ACCESS_CODE || vars.ADMIN_ACCESS_CODE }}
+        run: |
+          : > .env
+          if [ -n "$GEMINI_API_KEY" ]; then
+            printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> .env
+          fi
+          if [ -n "$ADMIN_ACCESS_CODE" ]; then
+            printf 'ADMIN_ACCESS_CODE=%s\n' "$ADMIN_ACCESS_CODE" >> .env
+          fi
+
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
