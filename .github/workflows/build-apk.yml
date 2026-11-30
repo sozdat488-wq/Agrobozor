@@ -1,3 +1,4 @@
+
 name: Build AligarAgroVet APK
 
 on:
@@ -41,6 +42,17 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      # NEW: Show SHA-1 and SHA-256 fingerprints
+      - name: Show APK certificate fingerprints
+        run: |
+          echo "===== ANDROID CERTIFICATE SHA FINGERPRINTS ====="
+          keytool -list -v \
+            -keystore debug.keystore \
+            -alias androiddebugkey \
+            -storepass android \
+            -keypass android | grep -E 'SHA1:|SHA256:'
+          echo "================================================"
+
       - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -57,7 +69,7 @@ jobs:
             elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
             else
-              echo "::warning::GOOGLE_SERVICES_JSON topilmadi. APK Telegram / lokal rejimda qurilmoqda. Google/Firebase uchun GOOGLE_SERVICES_JSON secret qo'shishingiz mumkin."
+              echo "::warning::GOOGLE_SERVICES_JSON topilmadi."
             fi
           fi
 
