@@ -54,12 +54,13 @@ data class AppConfigEntity(
     @PrimaryKey val id: Int = 1,
     val onboardingDone: Boolean = false,
     val botApiUrl: String = "",
-    val botUsername: String = "agroroyxatbot",
+    val botUsername: String = "AgroVetBozorbot",
     val adminPhone: String = "+998 90 123 45 67",
     val sessionToken: String = "",
     val telegramId: String = "",
     val telegramUsername: String = "",
     val isAdmin: Boolean = false,
     val locationPermissionAsked: Boolean = false,
-    val catalogSeededOnce: Boolean = false
+    val catalogSeededOnce: Boolean = false,
+    val phoneRegistered: Boolean = false
 )

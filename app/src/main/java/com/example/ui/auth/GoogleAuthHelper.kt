@@ -91,6 +91,12 @@ fun attemptAutoSignIn(
     }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
@@ -101,11 +107,11 @@ fun onGoogleSignInClicked(
 ) {
     val clientId = resolveDefaultWebClientId(context)
     if (clientId == null) {
-        onAuthError("Google Sign-In sozlanmagan: app/google-services.json (default_web_client_id) topilmadi")
+        onAuthError("Google Sign-In sozlanmagan: app/google-services.json topilmadi")
         return
     }
 
-    val activity = context as? Activity
+    val activity = context.findActivity()
     if (activity == null) {
         onAuthError("Activity konteksti topilmadi")
         return
@@ -129,6 +135,7 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+            onAuthError("Google hisob tasdiqlanmadi. Pastdagi Ism va Telefon raqam orqali bemalol kirishingiz mumkin!")
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Google orqali kirishda xatolik yuz berdi")

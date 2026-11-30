@@ -15,9 +15,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -82,6 +92,7 @@ import com.example.data.remote.FirestoreRepository
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.authStateFlow
 import com.example.ui.auth.configureAppCheck
+import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutFirebase
 import com.example.ui.screens.CartScreen
 import com.example.ui.screens.CatalogScreen
@@ -200,7 +211,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    currentUser == null -> {
+                    currentUser == null && !loadedConfig.phoneRegistered -> {
                         GoogleAuthScreen(
                             config = loadedConfig,
                             onAuthSuccess = {},
@@ -210,23 +221,21 @@ class MainActivity : ComponentActivity() {
                                     dao.upsertConfig(cur.copy(onboardingDone = false))
                                 }
                             },
-                            onSaveTelegramDraft = { fullName, phone ->
+                            onPhoneRegister = { fullName, phone ->
                                 scope.launch {
-                                    localRepo.saveTelegramRegistrationDraft(fullName, phone)
+                                    localRepo.completePhoneRegistration(fullName, phone)
                                 }
-                            },
-                            onVerifyTelegramCode = { code ->
-                                localRepo.verifyTelegramCode(code)
                             }
                         )
                     }
 
                     else -> {
-                        val user = currentUser!!
-                        key(user.uid) {
+                        val userSnapshot = currentUser
+                        val sessionKey = userSnapshot?.uid ?: "phone_local"
+                        key(sessionKey) {
                             val appContext = context.applicationContext
                             val viewModel: AgroViewModel = viewModel(
-                                key = user.uid,
+                                key = sessionKey,
                                 factory = viewModelFactory {
                                     initializer {
                                         val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -242,7 +251,7 @@ class MainActivity : ComponentActivity() {
                                             repository = localRepo,
                                             firestoreRepository = fsRepo,
                                             addressResolver = resolver,
-                                            currentUser = user,
+                                            currentUser = userSnapshot,
                                             orderStatusNotifier = { uid, orders ->
                                                 AgroNotificationHelper.processOrderStatusChanges(appContext, uid, orders)
                                             }
@@ -267,7 +276,25 @@ class MainActivity : ComponentActivity() {
                                 AgroVetBozorApp(
                                     viewModel = viewModel,
                                     uiState = uiState,
+                                    onLinkGoogleAccount = {
+                                        onGoogleSignInClicked(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            onAuthSuccess = {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Google hisob muvaffaqiyatli ulandi!",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            onAuthError = { msg ->
+                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                            },
+                                            scope = scope
+                                        )
+                                    },
                                     onLogout = {
+                                        scope.launch { localRepo.logoutPhoneSession() }
                                         signOutFirebase(
                                             credentialManager = credentialManager,
                                             scope = scope
@@ -417,8 +444,19 @@ private val navItems = listOf(
 private fun AgroVetBozorApp(
     viewModel: AgroViewModel,
     uiState: AgroUiState,
+    onLinkGoogleAccount: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val scannerPulse = rememberInfiniteTransition(label = "scanner_pulse")
+    val scannerScale by scannerPulse.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scanner_scale"
+    )
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavigationRail = maxWidth >= 700.dp
@@ -470,7 +508,12 @@ private fun AgroVetBozorApp(
                                     icon = {
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shadowElevation = 6.dp,
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = scannerScale
+                                                scaleY = scannerScale
+                                            }
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.CameraAlt,
@@ -617,7 +660,10 @@ private fun AgroVetBozorApp(
 
                         AnimatedContent(
                             targetState = uiState.activeTab,
-                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            transitionSpec = {
+                                (fadeIn(tween(220)) + scaleIn(initialScale = 0.985f, animationSpec = tween(220))) togetherWith
+                                    fadeOut(tween(150))
+                            },
                             label = "main_tab_content",
                             modifier = Modifier.weight(1f)
                         ) { tab ->
@@ -672,6 +718,7 @@ private fun AgroVetBozorApp(
                                     onOpenSellerDashboard = viewModel::openSellerDashboard,
                                     onSaveServerConfig = viewModel::saveServerConfig,
                                     onTestServer = viewModel::testServerConnection,
+                                    onLinkGoogleAccount = onLinkGoogleAccount,
                                     onLogout = onLogout,
                                     onSelectTheme = viewModel::setThemeMode
                                 )
@@ -683,95 +730,116 @@ private fun AgroVetBozorApp(
         }
 
         // Secondary Screen Overlays (each handles system Back via BackHandler)
-        when (val overlay = uiState.overlay) {
-            AgroOverlay.None -> Unit
-            is AgroOverlay.ProductDetail -> {
-                val product = uiState.allProducts.firstOrNull { it.id == overlay.productId }
-                if (product != null) {
-                    ProductDetailOverlay(
-                        product = product,
-                        cartQuantity = uiState.cartQuantityMap[product.id] ?: 0,
-                        isFavorite = product.id in uiState.favoriteIds,
-                        onBack = viewModel::closeOverlay,
-                        onAddToCart = { viewModel.addToCart(product.id, 1) },
-                        onIncrementCart = { viewModel.addToCart(product.id, 1) },
-                        onDecrementCart = { viewModel.addToCart(product.id, -1) },
-                        onToggleFavorite = { viewModel.toggleFavorite(product.id) },
-                        onGoToCart = { viewModel.selectTab(MainTab.CART) }
-                    )
+        AnimatedContent(
+            targetState = uiState.overlay,
+            transitionSpec = {
+                if (targetState == AgroOverlay.None) {
+                    fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+                } else {
+                    (slideInVertically(tween(240)) { it / 14 } + fadeIn(tween(220))) togetherWith
+                        fadeOut(tween(150))
                 }
+            },
+            label = "overlay_transition"
+        ) { overlay ->
+            when (overlay) {
+                AgroOverlay.None -> Unit
+                is AgroOverlay.ProductDetail -> {
+                    val product = uiState.allProducts.firstOrNull { it.id == overlay.productId }
+                    if (product != null) {
+                        ProductDetailOverlay(
+                            product = product,
+                            cartQuantity = uiState.cartQuantityMap[product.id] ?: 0,
+                            isFavorite = product.id in uiState.favoriteIds,
+                            onBack = viewModel::closeOverlay,
+                            onAddToCart = { viewModel.addToCart(product.id, 1) },
+                            onIncrementCart = { viewModel.addToCart(product.id, 1) },
+                            onDecrementCart = { viewModel.addToCart(product.id, -1) },
+                            onToggleFavorite = { viewModel.toggleFavorite(product.id) },
+                            onGoToCart = { viewModel.selectTab(MainTab.CART) }
+                        )
+                    }
+                }
+
+                AgroOverlay.Checkout -> CheckoutOverlay(
+                    uiState = uiState,
+                    onBack = viewModel::closeOverlay,
+                    onLocationResolved = viewModel::updateLocationFromCoordinates,
+                    onSubmitOrder = viewModel::submitOrder
+                )
+
+                is AgroOverlay.OrderSuccess -> OrderSuccessOverlay(
+                    orderNumber = overlay.orderNumber,
+                    totalSum = overlay.totalSum,
+                    adminBotUsername = uiState.config.botUsername,
+                    adminPhone = uiState.config.adminPhone,
+                    customerName = overlay.customerName,
+                    customerPhone = overlay.customerPhone,
+                    deliveryAddress = overlay.deliveryAddress,
+                    itemsSummary = overlay.itemsSummary,
+                    paymentMethod = overlay.paymentMethod,
+                    isCloudSynced = overlay.isCloudSynced,
+                    onViewOrders = viewModel::openOrdersHistory,
+                    onContinueShopping = { viewModel.selectTab(MainTab.HOME) }
+                )
+
+                AgroOverlay.OrdersHistory -> OrdersHistoryOverlay(
+                    uiState = uiState,
+                    onBack = viewModel::closeOverlay
+                )
+
+                AgroOverlay.Favorites -> FavoritesOverlay(
+                    uiState = uiState,
+                    onBack = viewModel::closeOverlay,
+                    onProductClick = viewModel::openProductDetail,
+                    onAddToCart = { viewModel.addToCart(it, 1) },
+                    onIncrementCart = { viewModel.addToCart(it, 1) },
+                    onDecrementCart = { viewModel.addToCart(it, -1) },
+                    onToggleFavorite = viewModel::toggleFavorite
+                )
+
+                AgroOverlay.EditProfile -> EditProfileOverlay(
+                    uiState = uiState,
+                    onBack = viewModel::closeOverlay,
+                    onSave = viewModel::saveProfile
+                )
+
+                AgroOverlay.RegionPicker -> RegionPickerOverlay(
+                    currentRegion = uiState.profile.region,
+                    onBack = viewModel::closeOverlay,
+                    onSelectRegion = viewModel::selectRegion
+                )
+
+                AgroOverlay.DirectorPanel -> DirectorPanelOverlay(
+                    uiState = uiState,
+                    onBack = viewModel::closeOverlay,
+                    onRefresh = viewModel::refreshOnlineData,
+                    onSaveProduct = viewModel::adminSaveProduct,
+                    onDeleteProduct = viewModel::adminDeleteProduct,
+                    onUpdateOrderStatus = viewModel::adminUpdateOrderStatus,
+                    onUpdateSellerStatus = viewModel::adminUpdateSellerStatus,
+                    onSeedCatalog = viewModel::adminSeedCatalog,
+                    onSaveServerConfig = viewModel::saveServerConfig
+                )
+
+                AgroOverlay.PlantScanner -> PlantScannerOverlay(
+                    onBack = viewModel::closeOverlay,
+                    onSelectCategory = { cat -> viewModel.selectCategory(cat, openCatalog = true) }
+                )
+
+                AgroOverlay.SellerRegistration -> SellerRegistrationOverlay(
+                    uiState = uiState,
+                    onBack = viewModel::closeOverlay,
+                    onSubmit = viewModel::submitSellerRequest
+                )
+
+                AgroOverlay.SellerDashboard -> SellerDashboardOverlay(
+                    uiState = uiState,
+                    onBack = viewModel::closeOverlay,
+                    onSaveProduct = viewModel::sellerSaveProduct,
+                    onDeleteProduct = viewModel::sellerDeleteProduct
+                )
             }
-
-            AgroOverlay.Checkout -> CheckoutOverlay(
-                uiState = uiState,
-                onBack = viewModel::closeOverlay,
-                onLocationResolved = viewModel::updateLocationFromCoordinates,
-                onSubmitOrder = viewModel::submitOrder
-            )
-
-            is AgroOverlay.OrderSuccess -> OrderSuccessOverlay(
-                orderNumber = overlay.orderNumber,
-                totalSum = overlay.totalSum,
-                onViewOrders = viewModel::openOrdersHistory,
-                onContinueShopping = { viewModel.selectTab(MainTab.HOME) }
-            )
-
-            AgroOverlay.OrdersHistory -> OrdersHistoryOverlay(
-                uiState = uiState,
-                onBack = viewModel::closeOverlay
-            )
-
-            AgroOverlay.Favorites -> FavoritesOverlay(
-                uiState = uiState,
-                onBack = viewModel::closeOverlay,
-                onProductClick = viewModel::openProductDetail,
-                onAddToCart = { viewModel.addToCart(it, 1) },
-                onIncrementCart = { viewModel.addToCart(it, 1) },
-                onDecrementCart = { viewModel.addToCart(it, -1) },
-                onToggleFavorite = viewModel::toggleFavorite
-            )
-
-            AgroOverlay.EditProfile -> EditProfileOverlay(
-                uiState = uiState,
-                onBack = viewModel::closeOverlay,
-                onSave = viewModel::saveProfile
-            )
-
-            AgroOverlay.RegionPicker -> RegionPickerOverlay(
-                currentRegion = uiState.profile.region,
-                onBack = viewModel::closeOverlay,
-                onSelectRegion = viewModel::selectRegion
-            )
-
-            AgroOverlay.DirectorPanel -> DirectorPanelOverlay(
-                uiState = uiState,
-                onBack = viewModel::closeOverlay,
-                onRefresh = viewModel::refreshOnlineData,
-                onSaveProduct = viewModel::adminSaveProduct,
-                onDeleteProduct = viewModel::adminDeleteProduct,
-                onUpdateOrderStatus = viewModel::adminUpdateOrderStatus,
-                onUpdateSellerStatus = viewModel::adminUpdateSellerStatus,
-                onSeedCatalog = viewModel::adminSeedCatalog,
-                onSaveServerConfig = viewModel::saveServerConfig
-            )
-
-            AgroOverlay.PlantScanner -> PlantScannerOverlay(
-                onBack = viewModel::closeOverlay,
-                onSelectCategory = { cat -> viewModel.selectCategory(cat, openCatalog = true) }
-            )
-
-            AgroOverlay.SellerRegistration -> SellerRegistrationOverlay(
-                uiState = uiState,
-                onBack = viewModel::closeOverlay,
-                onSubmit = viewModel::submitSellerRequest
-            )
-
-            AgroOverlay.SellerDashboard -> SellerDashboardOverlay(
-                uiState = uiState,
-                onBack = viewModel::closeOverlay,
-                onSaveProduct = viewModel::sellerSaveProduct,
-                onDeleteProduct = viewModel::sellerDeleteProduct
-            )
         }
     }
 }

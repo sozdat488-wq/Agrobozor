@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -60,7 +62,16 @@ sealed interface AgroOverlay {
     data object None : AgroOverlay
     data class ProductDetail(val productId: String) : AgroOverlay
     data object Checkout : AgroOverlay
-    data class OrderSuccess(val orderNumber: String, val totalSum: Long) : AgroOverlay
+    data class OrderSuccess(
+        val orderNumber: String,
+        val totalSum: Long,
+        val customerName: String = "",
+        val customerPhone: String = "",
+        val deliveryAddress: String = "",
+        val itemsSummary: String = "",
+        val paymentMethod: String = "",
+        val isCloudSynced: Boolean = true
+    ) : AgroOverlay
     data object OrdersHistory : AgroOverlay
     data object Favorites : AgroOverlay
     data object EditProfile : AgroOverlay
@@ -117,7 +128,10 @@ data class AgroUiState(
     val isDirector: Boolean get() = isFirebaseAdmin || config.isAdmin
     val isApprovedSeller: Boolean get() = mySellerRequest?.isApproved == true
     val mySellerProducts: List<AgroProduct>
-        get() = allProducts.filter { it.sellerId == currentUserId || it.createdBy == currentUserId }
+        get() = allProducts.filter {
+            (currentUserId.isNotBlank()) &&
+                (it.sellerId == currentUserId || it.createdBy == currentUserId)
+        }
     val pendingSellerRequestsCount: Int
         get() = allSellerRequests.count { it.isPending }
     val totalCartCount: Int get() = cartLines.sumOf { it.quantity }
@@ -169,16 +183,18 @@ class AgroViewModel(
     private val repository: AgroRepository,
     private val firestoreRepository: FirestoreRepository,
     private val addressResolver: suspend (Double, Double) -> Pair<String, String>,
-    private val currentUser: FirebaseUser,
+    private val currentUser: FirebaseUser?,
     private val orderStatusNotifier: (String, List<OrderEntity>) -> String? = { _, _ -> null }
 ) : ViewModel() {
 
-    private val currentUserId: String = currentUser.uid
+    private val currentUserId: String = currentUser?.uid.orEmpty()
     private val cloudCatalogLoaded = MutableStateFlow(false)
+    private val localCatalogFlow = MutableStateFlow(repository.fallbackCatalog)
     private val allSellerRequestsFlow = MutableStateFlow<List<SellerRequest>>(emptyList())
     private val transientState = MutableStateFlow(
         TransientUiState(
-            isFirebaseAdmin = currentUser.isEmailVerified &&
+            isFirebaseAdmin = currentUser != null &&
+                currentUser.isEmailVerified &&
                 currentUser.email == FirestoreRepository.BOOTSTRAPPED_ADMIN_EMAIL
         )
     )
@@ -186,43 +202,50 @@ class AgroViewModel(
     init {
         viewModelScope.launch {
             repository.ensureDefaults()
-            val localDraft = repository.getProfileOnce()
-            val customName = localDraft?.fullName?.takeIf {
-                it != "Azizbek Karimov" && it != "AgroVet Mijoz"
-            }
-            val customPhone = localDraft?.phone?.takeIf { it != "+998 90 123 45 67" }
-            firestoreRepository.ensureUserProfile(
-                user = currentUser,
-                preferredName = customName,
-                preferredPhone = customPhone
-            )
-            val cfg = repository.getConfig()
-            val admin = firestoreRepository.checkIsAdmin(currentUserId)
-            transientState.value = transientState.value.copy(isFirebaseAdmin = admin)
-            if (admin) {
-                if (!cfg.catalogSeededOnce) {
-                    firestoreRepository.seedCatalogIfEmpty(repository.fallbackCatalog)
-                    repository.markCatalogSeededOnce()
+            val user = currentUser
+            if (user != null) {
+                val localDraft = repository.getProfileOnce()
+                val customName = localDraft?.fullName?.takeIf {
+                    it != "Azizbek Karimov" && it != "AgroVet Mijoz"
                 }
-                launch {
-                    firestoreRepository.observeAllSellerRequests()
-                        .unwrapFirestoreErrors(emptyList())
-                        .collect { list -> allSellerRequestsFlow.value = list }
+                val customPhone = localDraft?.phone?.takeIf { it != "+998 90 123 45 67" }
+                firestoreRepository.ensureUserProfile(
+                    user = user,
+                    preferredName = customName,
+                    preferredPhone = customPhone
+                )
+                val cfg = repository.getConfig()
+                val admin = firestoreRepository.checkIsAdmin(currentUserId)
+                transientState.value = transientState.value.copy(isFirebaseAdmin = admin)
+                if (admin) {
+                    if (!cfg.catalogSeededOnce) {
+                        firestoreRepository.seedCatalogIfEmpty(repository.fallbackCatalog)
+                        repository.markCatalogSeededOnce()
+                    }
+                    launch {
+                        firestoreRepository.observeAllSellerRequests()
+                            .unwrapFirestoreErrors(emptyList())
+                            .collect { list -> allSellerRequestsFlow.value = list }
+                    }
                 }
+            } else {
+                refreshLocalRemoteProducts()
             }
             refreshTelegramBotStats()
         }
-        viewModelScope.launch {
-            firestoreRepository.observeOrders(currentUserId)
-                .unwrapFirestoreErrors(emptyList())
-                .collect { orders ->
-                    val cancelledAlert = orderStatusNotifier(currentUserId, orders)
-                    if (!cancelledAlert.isNullOrBlank()) {
-                        transientState.value = transientState.value.copy(
-                            orderCancelledBanner = cancelledAlert
-                        )
+        if (currentUser != null) {
+            viewModelScope.launch {
+                firestoreRepository.observeOrders(currentUserId)
+                    .unwrapFirestoreErrors(emptyList())
+                    .collect { orders ->
+                        val cancelledAlert = orderStatusNotifier(currentUserId, orders)
+                        if (!cancelledAlert.isNullOrBlank()) {
+                            transientState.value = transientState.value.copy(
+                                orderCancelledBanner = cancelledAlert
+                            )
+                        }
                     }
-                }
+            }
         }
     }
 
@@ -239,37 +262,82 @@ class AgroViewModel(
             emit(fallback)
         }
 
+    private val productsSourceFlow: Flow<List<AgroProduct>> =
+        if (currentUser != null) {
+            firestoreRepository.observeProducts()
+                .onEach { cloudCatalogLoaded.value = true }
+                .unwrapFirestoreErrors(emptyList())
+        } else {
+            localCatalogFlow
+        }
+
+    private val cartSourceFlow: Flow<List<CartItemEntity>> =
+        if (currentUser != null) {
+            firestoreRepository.observeCart(currentUserId).unwrapFirestoreErrors(emptyList())
+        } else {
+            repository.observeCart()
+        }
+
+    private val favoritesSourceFlow: Flow<Set<String>> =
+        if (currentUser != null) {
+            firestoreRepository.observeFavorites(currentUserId).unwrapFirestoreErrors(emptySet())
+        } else {
+            repository.observeFavoriteIds().map { it.toSet() }
+        }
+
+    private val ordersSourceFlow: Flow<List<OrderEntity>> =
+        if (currentUser != null) {
+            firestoreRepository.observeOrders(currentUserId).unwrapFirestoreErrors(emptyList())
+        } else {
+            repository.observeOrders()
+        }
+
+    private val profileSourceFlow: Flow<UserProfileEntity?> =
+        if (currentUser != null) {
+            firestoreRepository.observeUserProfile(currentUserId).unwrapFirestoreErrors(null)
+        } else {
+            repository.observeProfile()
+        }
+
+    private val sellerRequestSourceFlow: Flow<SellerRequest?> =
+        if (currentUser != null) {
+            firestoreRepository.observeMySellerRequest(currentUserId).unwrapFirestoreErrors(null)
+        } else {
+            flowOf(null)
+        }
+
     val uiState: StateFlow<AgroUiState> = combine(
         transientState,
         repository.observeConfig(),
-        firestoreRepository.observeProducts()
-            .onEach { cloudCatalogLoaded.value = true }
-            .unwrapFirestoreErrors(emptyList()),
-        firestoreRepository.observeCart(currentUserId).unwrapFirestoreErrors(emptyList()),
-        firestoreRepository.observeFavorites(currentUserId).unwrapFirestoreErrors(emptySet()),
-        firestoreRepository.observeOrders(currentUserId).unwrapFirestoreErrors(emptyList()),
-        firestoreRepository.observeUserProfile(currentUserId).unwrapFirestoreErrors(null),
-        firestoreRepository.observeMySellerRequest(currentUserId).unwrapFirestoreErrors(null),
+        productsSourceFlow,
+        cartSourceFlow,
+        favoritesSourceFlow,
+        ordersSourceFlow,
+        profileSourceFlow,
+        sellerRequestSourceFlow,
         allSellerRequestsFlow,
         cloudCatalogLoaded
     ) { values ->
         val ui = values[0] as TransientUiState
         val config = (values[1] as AppConfigEntity?) ?: AppConfigEntity()
         @Suppress("UNCHECKED_CAST")
-        val cloudProducts = values[2] as List<AgroProduct>
+        val sourceProducts = values[2] as List<AgroProduct>
         @Suppress("UNCHECKED_CAST")
         val cartEntities = values[3] as List<CartItemEntity>
         @Suppress("UNCHECKED_CAST")
         val favSet = values[4] as Set<String>
         @Suppress("UNCHECKED_CAST")
-        val cloudOrders = values[5] as List<OrderEntity>
-        val cloudProfile = values[6] as UserProfileEntity?
+        val resolvedOrders = values[5] as List<OrderEntity>
+        val sourceProfile = values[6] as UserProfileEntity?
         val mySellerReq = values[7] as SellerRequest?
         @Suppress("UNCHECKED_CAST")
         val allSellerReqs = values[8] as List<SellerRequest>
         val isCloudLoaded = values[9] as Boolean
 
-        val products = if (isCloudLoaded) cloudProducts else repository.fallbackCatalog
+        val products = when {
+            currentUser != null -> if (isCloudLoaded) sourceProducts else repository.fallbackCatalog
+            else -> sourceProducts.ifEmpty { repository.fallbackCatalog }
+        }
         val productMap = products.associateBy { it.id }
         val cartLines = cartEntities.mapNotNull { entity ->
             productMap[entity.productId]?.let { product ->
@@ -295,9 +363,9 @@ class AgroViewModel(
             SortOption.BIGGEST_DISCOUNT -> matching.sortedByDescending { it.discountPercent }
         }
 
-        val resolvedProfile = cloudProfile ?: UserProfileEntity(
+        val resolvedProfile = sourceProfile ?: UserProfileEntity(
             id = 1,
-            fullName = currentUser.displayName?.ifBlank { "AligarAgroVet Mijoz" } ?: "AligarAgroVet Mijoz",
+            fullName = currentUser?.displayName?.ifBlank { "AligarAgroVet Mijoz" } ?: "AligarAgroVet Mijoz",
             phone = "+998 90 123 45 67",
             region = "Farg'ona viloyati, Quvasoy shahri, Sufon qishlog'i krugi",
             address = "Farg'ona viloyati, Quvasoy shahri, Sufon qishlog'i krugi",
@@ -307,7 +375,7 @@ class AgroViewModel(
 
         AgroUiState(
             currentUserId = currentUserId,
-            currentUserEmail = currentUser.email.orEmpty(),
+            currentUserEmail = currentUser?.email.orEmpty(),
             isFirebaseAdmin = ui.isFirebaseAdmin,
             config = config,
             activeTab = ui.activeTab,
@@ -320,11 +388,11 @@ class AgroViewModel(
             filteredProducts = sorted,
             flashDeals = products.filter { it.isFlashDeal },
             isOnlineSynced = isCloudLoaded,
-            onlineProductsCount = cloudProducts.size,
+            onlineProductsCount = if (isCloudLoaded) sourceProducts.size else 0,
             isRefreshing = ui.isRefreshing,
             cartLines = cartLines,
             favoriteIds = favSet,
-            orders = cloudOrders,
+            orders = resolvedOrders,
             botStats = ui.botStats,
             profile = resolvedProfile,
             gpsCoordinates = ui.gpsCoordinates,
@@ -345,14 +413,24 @@ class AgroViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = AgroUiState(
             currentUserId = currentUserId,
-            currentUserEmail = currentUser.email.orEmpty(),
-            isFirebaseAdmin = currentUser.isEmailVerified &&
+            currentUserEmail = currentUser?.email.orEmpty(),
+            isFirebaseAdmin = currentUser != null &&
+                currentUser.isEmailVerified &&
                 currentUser.email == FirestoreRepository.BOOTSTRAPPED_ADMIN_EMAIL,
             allProducts = repository.fallbackCatalog,
             filteredProducts = repository.fallbackCatalog,
             flashDeals = repository.fallbackCatalog.filter { it.isFlashDeal }
         )
     )
+
+    private suspend fun refreshLocalRemoteProducts() {
+        repository.fetchRemoteProducts().onSuccess { remote ->
+            if (remote.isNotEmpty()) {
+                localCatalogFlow.value = remote
+                cloudCatalogLoaded.value = true
+            }
+        }
+    }
 
     fun saveServerConfig(botApiUrl: String, botUsername: String, adminPhone: String) {
         viewModelScope.launch {
@@ -380,13 +458,19 @@ class AgroViewModel(
     fun refreshOnlineData() {
         viewModelScope.launch {
             transientState.value = transientState.value.copy(isRefreshing = true, firestoreError = null)
-            val admin = firestoreRepository.checkIsAdmin(currentUserId)
-            val statsRes = if (admin) repository.fetchAdminStats() else Result.failure(Exception())
-            transientState.value = transientState.value.copy(
-                isFirebaseAdmin = admin,
-                botStats = statsRes.getOrNull() ?: transientState.value.botStats,
-                isRefreshing = false
-            )
+            if (currentUser != null) {
+                val admin = firestoreRepository.checkIsAdmin(currentUserId)
+                val statsRes = if (admin) repository.fetchAdminStats() else Result.failure(Exception())
+                transientState.value = transientState.value.copy(
+                    isFirebaseAdmin = admin,
+                    botStats = statsRes.getOrNull() ?: transientState.value.botStats,
+                    isRefreshing = false
+                )
+            } else {
+                refreshLocalRemoteProducts()
+                refreshTelegramBotStats()
+                transientState.value = transientState.value.copy(isRefreshing = false)
+            }
         }
     }
 
@@ -410,7 +494,11 @@ class AgroViewModel(
         transientState.value = transientState.value.copy(gpsCoordinates = coords)
         viewModelScope.launch {
             val resolved = addressResolver(latitude, longitude)
-            firestoreRepository.updateRegionAndAddress(resolved.first, resolved.second)
+            if (currentUser != null) {
+                firestoreRepository.updateRegionAndAddress(resolved.first, resolved.second)
+            } else {
+                repository.updateRegionAndAddress(resolved.first, resolved.second)
+            }
         }
     }
 
@@ -507,26 +595,42 @@ class AgroViewModel(
         val currentQty = uiState.value.cartQuantityMap[productId] ?: 0
         val newQty = currentQty + delta
         viewModelScope.launch {
-            firestoreRepository.setCartQuantity(productId, newQty)
+            if (currentUser != null) {
+                firestoreRepository.setCartQuantity(productId, newQty)
+            } else {
+                repository.setCartQuantity(productId, newQty)
+            }
         }
     }
 
     fun removeFromCart(productId: String) {
         viewModelScope.launch {
-            firestoreRepository.setCartQuantity(productId, 0)
+            if (currentUser != null) {
+                firestoreRepository.setCartQuantity(productId, 0)
+            } else {
+                repository.removeFromCart(productId)
+            }
         }
     }
 
     fun clearCart() {
         viewModelScope.launch {
-            firestoreRepository.clearCart()
+            if (currentUser != null) {
+                firestoreRepository.clearCart()
+            } else {
+                repository.clearCart()
+            }
         }
     }
 
     fun toggleFavorite(productId: String) {
         val isFav = productId in uiState.value.favoriteIds
         viewModelScope.launch {
-            firestoreRepository.toggleFavorite(productId, isFav)
+            if (currentUser != null) {
+                firestoreRepository.toggleFavorite(productId, isFav)
+            } else {
+                repository.toggleFavorite(productId)
+            }
         }
     }
 
@@ -570,7 +674,11 @@ class AgroViewModel(
 
     fun selectRegion(region: String) {
         viewModelScope.launch {
-            firestoreRepository.updateRegionAndAddress(region)
+            if (currentUser != null) {
+                firestoreRepository.updateRegionAndAddress(region)
+            } else {
+                repository.updateRegionAndAddress(region)
+            }
             closeOverlay()
         }
     }
@@ -583,12 +691,15 @@ class AgroViewModel(
         farmType: String
     ) {
         viewModelScope.launch {
-            val res = firestoreRepository.updateProfile(fullName, phone, region, address, farmType)
-            res.onFailure {
-                transientState.value = transientState.value.copy(
-                    firestoreError = it.localizedMessage ?: "Profil saqlanmadi"
-                )
+            if (currentUser != null) {
+                val res = firestoreRepository.updateProfile(fullName, phone, region, address, farmType)
+                res.onFailure {
+                    transientState.value = transientState.value.copy(
+                        firestoreError = it.localizedMessage ?: "Profil saqlanmadi"
+                    )
+                }
             }
+            repository.updateProfile(fullName, phone, region, address, farmType)
             closeOverlay()
         }
     }
@@ -614,53 +725,106 @@ class AgroViewModel(
             .distinct()
             .take(25)
         val orderNo = "AV-${(100000..999999).random()}"
+        val effectiveCustomerName = snapshot.profile.fullName
+        val effectiveCustomerPhone = snapshot.profile.phone
+        val fullAddrWithGps = if (gpsLocation.isNotBlank()) {
+            "$deliveryAddress (GPS: $gpsLocation)"
+        } else {
+            deliveryAddress
+        }
 
         viewModelScope.launch {
-            val res = firestoreRepository.placeOrder(
-                orderNumber = orderNo,
-                itemsSummary = summary,
-                itemCount = totalCount,
-                totalSum = totalSum,
-                deliveryAddress = deliveryAddress,
-                paymentMethod = paymentMethod,
-                customerName = snapshot.profile.fullName,
-                customerPhone = snapshot.profile.phone,
-                gpsLocation = gpsLocation,
-                nasiya = isNasiya,
-                nasiyaFullName = nasiyaFullName,
-                nasiyaPhone = nasiyaPhone,
-                platformFeeSum = platformFeeSum,
-                sellerIds = sellerIds
-            )
-            if (res.isSuccess) {
-                val fullAddrWithGps = if (gpsLocation.isNotBlank()) {
-                    "$deliveryAddress (GPS: $gpsLocation)"
+            if (currentUser != null) {
+                val res = firestoreRepository.placeOrder(
+                    orderNumber = orderNo,
+                    itemsSummary = summary,
+                    itemCount = totalCount,
+                    totalSum = totalSum,
+                    deliveryAddress = deliveryAddress,
+                    paymentMethod = paymentMethod,
+                    customerName = effectiveCustomerName,
+                    customerPhone = effectiveCustomerPhone,
+                    gpsLocation = gpsLocation,
+                    nasiya = isNasiya,
+                    nasiyaFullName = nasiyaFullName,
+                    nasiyaPhone = nasiyaPhone,
+                    platformFeeSum = platformFeeSum,
+                    sellerIds = sellerIds
+                )
+                if (res.isSuccess) {
+                    repository.placeOrder(
+                        itemsSummary = summary,
+                        itemCount = totalCount,
+                        totalSum = totalSum,
+                        deliveryAddress = fullAddrWithGps,
+                        paymentMethod = paymentMethod,
+                        orderNumber = orderNo,
+                        gpsLocation = gpsLocation,
+                        nasiya = isNasiya,
+                        nasiyaFullName = nasiyaFullName,
+                        nasiyaPhone = nasiyaPhone,
+                        platformFeeSum = platformFeeSum
+                    )
+                    transientState.value = transientState.value.copy(
+                        appliedPromoCode = null,
+                        promoCodeInput = "",
+                        promoMessage = null,
+                        overlay = AgroOverlay.OrderSuccess(
+                            orderNumber = orderNo,
+                            totalSum = totalSum,
+                            customerName = effectiveCustomerName,
+                            customerPhone = effectiveCustomerPhone,
+                            deliveryAddress = fullAddrWithGps,
+                            itemsSummary = summary,
+                            paymentMethod = paymentMethod,
+                            isCloudSynced = true
+                        )
+                    )
                 } else {
-                    deliveryAddress
+                    transientState.value = transientState.value.copy(
+                        firestoreError = res.exceptionOrNull()?.localizedMessage ?: "Buyurtma yuborilmadi"
+                    )
                 }
-                // Ixtiyoriy: agar Telegram bot serveri ham ulangan bo'lsa, botga ham xabar yuborish
+            } else {
                 repository.placeOrder(
                     itemsSummary = summary,
                     itemCount = totalCount,
                     totalSum = totalSum,
                     deliveryAddress = fullAddrWithGps,
-                    paymentMethod = paymentMethod
+                    paymentMethod = paymentMethod,
+                    orderNumber = orderNo,
+                    gpsLocation = gpsLocation,
+                    nasiya = isNasiya,
+                    nasiyaFullName = nasiyaFullName,
+                    nasiyaPhone = nasiyaPhone,
+                    platformFeeSum = platformFeeSum
                 )
                 transientState.value = transientState.value.copy(
                     appliedPromoCode = null,
                     promoCodeInput = "",
                     promoMessage = null,
-                    overlay = AgroOverlay.OrderSuccess(orderNo, totalSum)
-                )
-            } else {
-                transientState.value = transientState.value.copy(
-                    firestoreError = res.exceptionOrNull()?.localizedMessage ?: "Buyurtma yuborilmadi"
+                    overlay = AgroOverlay.OrderSuccess(
+                        orderNumber = orderNo,
+                        totalSum = totalSum,
+                        customerName = effectiveCustomerName,
+                        customerPhone = effectiveCustomerPhone,
+                        deliveryAddress = fullAddrWithGps,
+                        itemsSummary = summary,
+                        paymentMethod = paymentMethod,
+                        isCloudSynced = false
+                    )
                 )
             }
         }
     }
 
     fun adminSeedCatalog() {
+        if (currentUser == null) {
+            transientState.value = transientState.value.copy(
+                directorMessage = "❌ Bulut bazasi uchun Profilda Google hisobni ulang."
+            )
+            return
+        }
         viewModelScope.launch {
             val res = firestoreRepository.seedCatalogIfEmpty(repository.fallbackCatalog)
             repository.markCatalogSeededOnce()
@@ -678,6 +842,16 @@ class AgroViewModel(
 
     fun adminSaveProduct(product: AgroProduct) {
         viewModelScope.launch {
+            if (currentUser == null) {
+                val res = repository.adminSaveProduct(product)
+                transientState.value = transientState.value.copy(
+                    directorMessage = res.fold(
+                        onSuccess = { "✅ Mahsulot serverga saqlandi" },
+                        onFailure = { "❌ Bulut bazasi uchun Profilda Google hisobni ulang." }
+                    )
+                )
+                return@launch
+            }
             val res = firestoreRepository.saveProduct(product)
             transientState.value = transientState.value.copy(
                 directorMessage = res.fold(
@@ -690,6 +864,16 @@ class AgroViewModel(
 
     fun adminDeleteProduct(productId: String) {
         viewModelScope.launch {
+            if (currentUser == null) {
+                val res = repository.adminDeleteProduct(productId)
+                transientState.value = transientState.value.copy(
+                    directorMessage = res.fold(
+                        onSuccess = { "🗑 Mahsulot serverdan o'chirildi" },
+                        onFailure = { "❌ Bulut bazasi uchun Profilda Google hisobni ulang." }
+                    )
+                )
+                return@launch
+            }
             repository.markCatalogSeededOnce()
             val res = firestoreRepository.deleteProduct(productId)
             transientState.value = transientState.value.copy(
@@ -703,6 +887,16 @@ class AgroViewModel(
 
     fun adminUpdateOrderStatus(orderDocId: String, status: String) {
         viewModelScope.launch {
+            if (currentUser == null) {
+                val res = repository.adminUpdateOrderStatus(orderDocId, status)
+                transientState.value = transientState.value.copy(
+                    directorMessage = res.fold(
+                        onSuccess = { "✅ Buyurtma holati yangilandi" },
+                        onFailure = { "❌ Bulut bazasi uchun Profilda Google hisobni ulang." }
+                    )
+                )
+                return@launch
+            }
             val res = firestoreRepository.updateOrderStatus(orderDocId, status)
             transientState.value = transientState.value.copy(
                 directorMessage = res.fold(
@@ -721,6 +915,12 @@ class AgroViewModel(
         shopImageBase64: String,
         acceptedFeeRule: Boolean
     ) {
+        if (currentUser == null) {
+            transientState.value = transientState.value.copy(
+                sellerMessage = "❌ Sotuvchi arizasini yuborish uchun Profilda \"Google hisobni ulash\" tugmasini bosing."
+            )
+            return
+        }
         viewModelScope.launch {
             val res = firestoreRepository.submitSellerRequest(
                 ownerName = ownerName,
@@ -740,6 +940,12 @@ class AgroViewModel(
     }
 
     fun adminUpdateSellerStatus(sellerUserId: String, status: String, adminNote: String = "") {
+        if (currentUser == null) {
+            transientState.value = transientState.value.copy(
+                directorMessage = "❌ Bulut bazasi uchun Profilda Google hisobni ulang."
+            )
+            return
+        }
         viewModelScope.launch {
             val res = firestoreRepository.updateSellerRequestStatus(sellerUserId, status, adminNote)
             transientState.value = transientState.value.copy(
@@ -752,6 +958,12 @@ class AgroViewModel(
     }
 
     fun sellerSaveProduct(product: AgroProduct) {
+        if (currentUser == null) {
+            transientState.value = transientState.value.copy(
+                sellerMessage = "❌ Mahsulot joylash uchun Profilda Google hisobni ulang."
+            )
+            return
+        }
         val snapshot = uiState.value
         val marketTitle = snapshot.mySellerRequest?.marketName?.ifBlank { snapshot.profile.fullName }
             ?: snapshot.profile.fullName
@@ -771,6 +983,12 @@ class AgroViewModel(
     }
 
     fun sellerDeleteProduct(productId: String) {
+        if (currentUser == null) {
+            transientState.value = transientState.value.copy(
+                sellerMessage = "❌ Bulut bazasi uchun Profilda Google hisobni ulang."
+            )
+            return
+        }
         val owned = uiState.value.mySellerProducts.any { it.id == productId }
         if (!owned) {
             transientState.value = transientState.value.copy(

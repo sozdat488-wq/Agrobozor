@@ -61,9 +61,17 @@ fun Tactile3DCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null) 0.97f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isPressed && onClick != null) 0.965f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "tactile_scale"
+    )
+    val animatedElevation by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (isPressed && onClick != null) 2.dp else elevation,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "tactile_elevation"
     )
     val shape = RoundedCornerShape(cornerRadius)
 
@@ -80,13 +88,23 @@ fun Tactile3DCard(
                 scaleY = scale
             }
             .shadow(
-                elevation = if (isPressed) 2.dp else elevation,
+                elevation = animatedElevation,
                 shape = shape,
                 ambientColor = Color(0xFF0E7C47).copy(alpha = 0.16f),
                 spotColor = Color(0xFF0E7C47).copy(alpha = 0.22f)
             )
     ) {
-        Box(content = content)
+        Box(
+            modifier = Modifier.background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.08f),
+                        Color.Transparent
+                    )
+                )
+            ),
+            content = content
+        )
     }
 }
 

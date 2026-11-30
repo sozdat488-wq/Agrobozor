@@ -14,6 +14,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +47,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreditScore
@@ -56,6 +60,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -598,10 +604,41 @@ fun CheckoutOverlay(
 fun OrderSuccessOverlay(
     orderNumber: String,
     totalSum: Long,
+    adminBotUsername: String = "AgroVetBozorbot",
+    adminPhone: String = "+998 90 123 45 67",
+    customerName: String = "",
+    customerPhone: String = "",
+    deliveryAddress: String = "",
+    itemsSummary: String = "",
+    paymentMethod: String = "",
+    isCloudSynced: Boolean = true,
     onViewOrders: () -> Unit,
     onContinueShopping: () -> Unit
 ) {
     BackHandler(onBack = onContinueShopping)
+    val context = LocalContext.current
+    val botHandle = adminBotUsername.trim().removePrefix("@").ifBlank { "AgroVetBozorbot" }
+
+    var animateBadge by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { animateBadge = true }
+    val badgeScale by animateFloatAsState(
+        targetValue = if (animateBadge) 1f else 0.3f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "order_check_scale"
+    )
+
+    val orderText = buildString {
+        appendLine("🛒 Yangi buyurtma: $orderNumber")
+        if (customerName.isNotBlank()) appendLine("👤 Mijoz: $customerName")
+        if (customerPhone.isNotBlank()) appendLine("📞 Telefon: $customerPhone")
+        if (itemsSummary.isNotBlank()) appendLine("📦 Tarkibi: $itemsSummary")
+        if (deliveryAddress.isNotBlank()) appendLine("📍 Manzil: $deliveryAddress")
+        if (paymentMethod.isNotBlank()) appendLine("💳 To'lov: $paymentMethod")
+        append("💰 Jami: ${formatSum(totalSum)}")
+    }
 
     Box(
         modifier = Modifier
@@ -622,13 +659,18 @@ fun OrderSuccessOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(28.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .size(88.dp)
+                        .graphicsLayer {
+                            scaleX = badgeScale
+                            scaleY = badgeScale
+                        }
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
@@ -637,7 +679,7 @@ fun OrderSuccessOverlay(
                         imageVector = Icons.Filled.CheckCircle,
                         contentDescription = null,
                         tint = AgroEmerald,
-                        modifier = Modifier.size(52.dp)
+                        modifier = Modifier.size(54.dp)
                     )
                 }
 
@@ -660,14 +702,90 @@ fun OrderSuccessOverlay(
                     )
                 }
 
+                if (customerName.isNotBlank() || customerPhone.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (customerName.isNotBlank()) {
+                                Text(
+                                    text = "Mijoz: $customerName",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (customerPhone.isNotBlank()) {
+                                Text(
+                                    text = "Telefon: $customerPhone",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Text(
-                    text = "Jami to'lov: ${formatSum(totalSum)}. Adminlarimiz manzil va yetkazib berish bo'yicha tez orada siz bilan bog'lanishadi.",
+                    text = if (isCloudSynced) {
+                        "Jami to'lov: ${formatSum(totalSum)}. Ma'lumotlaringiz adminga onlayn yuborildi."
+                    } else {
+                        "Jami to'lov: ${formatSum(totalSum)}. Adminga tezroq yetib borishi uchun quyidagi tugma orqali @$botHandle ga yuboring."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Button(
+                    onClick = {
+                        val tgUri = Uri.parse("https://t.me/$botHandle?text=${Uri.encode(orderText)}")
+                        val tgIntent = Intent(Intent.ACTION_VIEW, tgUri)
+                        runCatching { context.startActivity(tgIntent) }.onFailure {
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, orderText)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(share, "Buyurtmani adminga yuborish"))
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AgroEmerald,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("send_order_admin_bot_btn")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Adminga yuborish (@$botHandle)", fontWeight = FontWeight.ExtraBold)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$adminPhone"))
+                        runCatching { context.startActivity(dial) }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Adminga qo'ng'iroq: $adminPhone")
+                }
 
                 Button(
                     onClick = onViewOrders,

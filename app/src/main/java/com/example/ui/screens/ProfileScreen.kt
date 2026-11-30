@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -69,6 +70,7 @@ fun ProfileScreen(
     onOpenSellerDashboard: () -> Unit,
     onSaveServerConfig: (url: String, username: String, phone: String) -> Unit,
     onTestServer: (String) -> Unit,
+    onLinkGoogleAccount: () -> Unit = {},
     onLogout: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
@@ -210,8 +212,14 @@ fun ProfileScreen(
                                         shape = RoundedCornerShape(10.dp),
                                         color = AgroGold
                                     ) {
+                                        val roleBadge = when {
+                                            uiState.isDirector -> "DIREKTOR"
+                                            uiState.isApprovedSeller -> "SOTUVCHI"
+                                            uiState.currentUserId.isNotBlank() -> "BULUT MIJOZ"
+                                            else -> "MIJOZ"
+                                        }
                                         Text(
-                                            text = if (uiState.isDirector) "DIREKTOR" else "MIJOZ",
+                                            text = roleBadge,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFF281900),
                                             fontWeight = FontWeight.ExtraBold,
@@ -369,6 +377,17 @@ fun ProfileScreen(
                             testTag = "profile_seller_btn"
                         )
                     }
+                    if (uiState.currentUserId.isBlank()) {
+                        ProfileMenuTile(
+                            icon = Icons.Filled.CloudDone,
+                            title = "Google hisobni ulash (Ixtiyoriy)",
+                            subtitle = "Bulut sinxronizatsiyasi, do'kon ochish va Direktor paneli uchun",
+                            badgeText = null,
+                            onClick = onLinkGoogleAccount,
+                            tintColor = AgroEmerald,
+                            testTag = "profile_link_google_btn"
+                        )
+                    }
                     ProfileMenuTile(
                         icon = Icons.Filled.Settings,
                         title = "Bot va Server sozlamalari",
@@ -379,8 +398,8 @@ fun ProfileScreen(
                     )
                     ProfileMenuTile(
                         icon = Icons.AutoMirrored.Filled.Logout,
-                        title = "Google hisobdan chiqish",
-                        subtitle = "Tizimdan chiqish va hisobni almashtirish",
+                        title = "Hisobdan chiqish",
+                        subtitle = "Tizimdan chiqish va ma'lumotlarni almashtirish",
                         badgeText = null,
                         onClick = onLogout,
                         tintColor = AgroCoral,

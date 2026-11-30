@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,12 +52,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -212,9 +220,23 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                val flashPulse = rememberInfiniteTransition(label = "flash_bolt_pulse")
+                                val boltScale by flashPulse.animateFloat(
+                                    initialValue = 1.0f,
+                                    targetValue = 1.16f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(900, easing = FastOutSlowInEasing),
+                                        repeatMode = RepeatMode.Reverse
+                                    ),
+                                    label = "bolt_scale"
+                                )
                                 Surface(
                                     shape = CircleShape,
-                                    color = AgroCoral
+                                    color = AgroCoral,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = boltScale
+                                        scaleY = boltScale
+                                    }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Bolt,
@@ -294,7 +316,8 @@ fun HomeScreen(
                     onAddToCart = { onAddToCart(product.id) },
                     onIncrement = { onIncrementCart(product.id) },
                     onDecrement = { onDecrementCart(product.id) },
-                    onToggleFavorite = { onToggleFavorite(product.id) }
+                    onToggleFavorite = { onToggleFavorite(product.id) },
+                    modifier = Modifier.animateItem()
                 )
             }
         }

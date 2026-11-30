@@ -1,9 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +89,7 @@ fun AgroProductCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
                 .padding(10.dp)
         ) {
             // 3D Product Visual or Uploaded Photo Frame
@@ -258,6 +264,9 @@ fun AgroProductCard(
             // Tactile Cart Action / Quantity Stepper
             AnimatedContent(
                 targetState = cartQuantity > 0,
+                transitionSpec = {
+                    (fadeIn() + scaleIn(initialScale = 0.92f)) togetherWith fadeOut()
+                },
                 label = "cart_action_${product.id}"
             ) { inCart ->
                 if (!inCart) {

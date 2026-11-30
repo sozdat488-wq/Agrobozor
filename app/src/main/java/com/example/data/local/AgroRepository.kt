@@ -58,7 +58,7 @@ class AgroRepository(
         dao.upsertConfig(
             current.copy(
                 botApiUrl = botApiUrl.trim(),
-                botUsername = botUsername.trim().removePrefix("@").ifBlank { "AgroVetBozorBot" },
+                botUsername = botUsername.trim().removePrefix("@").ifBlank { "AgroVetBozorbot" },
                 adminPhone = adminPhone.trim().ifBlank { "+998 90 123 45 67" }
             )
         )
@@ -85,6 +85,17 @@ class AgroRepository(
                 phone = phone.trim().ifBlank { existingProfile.phone }
             )
         )
+    }
+
+    suspend fun completePhoneRegistration(fullName: String, phone: String) {
+        saveTelegramRegistrationDraft(fullName, phone)
+        val cfg = getConfig()
+        dao.upsertConfig(cfg.copy(phoneRegistered = true))
+    }
+
+    suspend fun logoutPhoneSession() {
+        val cfg = getConfig()
+        dao.upsertConfig(cfg.copy(phoneRegistered = false))
     }
 
     suspend fun getProfileOnce(): UserProfileEntity? = dao.getProfileOnce()
@@ -245,7 +256,13 @@ class AgroRepository(
         itemCount: Int,
         totalSum: Long,
         deliveryAddress: String,
-        paymentMethod: String
+        paymentMethod: String,
+        orderNumber: String = "AV-${(100000..999999).random()}",
+        gpsLocation: String = "",
+        nasiya: Boolean = false,
+        nasiyaFullName: String = "",
+        nasiyaPhone: String = "",
+        platformFeeSum: Long = 0L
     ): Result<String> {
         val cfg = getConfig()
         val profile = dao.getProfileOnce()
@@ -267,17 +284,21 @@ class AgroRepository(
         }
 
         val orderEntity = remoteResult.getOrElse {
-            // Lokal saqlash agar offline/demo rejimda bo'lsa
             OrderEntity(
-                orderNumber = "AV-${(100000..999999).random()}",
+                orderNumber = orderNumber,
                 itemsSummary = itemsSummary,
                 itemCount = itemCount,
                 totalSum = totalSum,
                 deliveryAddress = deliveryAddress,
                 paymentMethod = paymentMethod,
-                status = "Lokal saqlandi (Server ulanmagan)",
+                status = "Yangi buyurtma",
                 customerName = profile?.fullName.orEmpty(),
-                customerPhone = phone
+                customerPhone = phone,
+                gpsLocation = gpsLocation,
+                nasiya = nasiya,
+                nasiyaFullName = nasiyaFullName,
+                nasiyaPhone = nasiyaPhone,
+                platformFeeSum = platformFeeSum
             )
         }
 
