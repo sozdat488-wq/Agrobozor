@@ -8,6 +8,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -16,6 +18,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -35,14 +38,8 @@ internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 }
 
 private fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier(
-        "default_web_client_id",
-        "string",
-        context.packageName
-    )
-    if (resId == 0) return null
     return try {
-        context.getString(resId).takeIf { it.isNotBlank() }
+        context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
     } catch (_: Exception) {
         null
     }
@@ -135,12 +132,55 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
-            onAuthError("Google hisob tasdiqlanmadi. Pastdagi Ism va Telefon raqam orqali bemalol kirishingiz mumkin!")
+            onAuthError("Google oynasi yopildi yoki qurilma tasdiqlamadi. Quyidagi \"Brauzer orqali Google bilan kirish\" tugmasidan foydalaning.")
+        } catch (e: GetCredentialException) {
+            Log.w("Auth", "CredentialManager failed (${e.type}), falling back to Firebase browser OAuth: ${e.message}", e)
+            signInWithGoogleBrowserFlow(
+                context = activity,
+                onAuthSuccess = onAuthSuccess,
+                onAuthError = onAuthError
+            )
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Google orqali kirishda xatolik yuz berdi")
         }
     }
+}
+
+fun signInWithGoogleBrowserFlow(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit
+) {
+    val activity = context.findActivity()
+    if (activity == null) {
+        onAuthError("Activity konteksti topilmadi")
+        return
+    }
+    val pending = Firebase.auth.pendingAuthResult
+    if (pending != null) {
+        pending
+            .addOnSuccessListener { onAuthSuccess() }
+            .addOnFailureListener { e ->
+                Log.e("Auth", "Pending Google OAuth result failed", e)
+                onAuthError(e.localizedMessage ?: "Google orqali kirish tasdiqlanmadi")
+            }
+        return
+    }
+    val provider = OAuthProvider.newBuilder("google.com")
+        .addCustomParameter("prompt", "select_account")
+        .build()
+
+    Firebase.auth
+        .startActivityForSignInWithProvider(activity, provider)
+        .addOnSuccessListener { onAuthSuccess() }
+        .addOnFailureListener { e ->
+            Log.e("Auth", "Google OAuth browser flow failed", e)
+            onAuthError(
+                e.localizedMessage
+                    ?: "Google orqali brauzerdan kirib bo'lmadi. Iltimos, Chrome o'rnatilganini va internetni tekshiring."
+            )
+        }
 }
 
 fun signOutFirebase(

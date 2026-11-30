@@ -81,21 +81,23 @@ class PlantScannerViewModel : ViewModel() {
 
                 val promptText = """
                     Sen AligarAgroVet ilovasining aqlli agronom va botanik mutaxassisisan.
-                    Rasmni diqqat bilan tekshir:
-                    1. Agar rasmda gul, o'simlik, barg, ko'chat, daraxt, meva yoki sabzavot bo'lmasa (masalan: odam, mashina, telefon, xona, hayvon, kiyim, yozuv yoki boshqa narsa bo'lsa), isPlantOrProduce = false qil, category = "Boshqa", careAdvice = "Bu boshqa narsa! Menga gul, o'simlik, meva va daraxt rasmini yuboring." deb qaytar.
+                    Rasmni diqqat bilan tekshir va faqat JSON obyekt qaytar:
+                    1. Agar rasmda gul, o'simlik, barg, ko'chat, daraxt, meva yoki sabzavot bo'lmasa (masalan: odam, mashina, telefon, xona, gilam, kabel, hayvon, kiyim, yozuv yoki boshqa narsa bo'lsa), isPlantOrProduce = false qil, category = "Boshqa", careAdvice = "Bu boshqa narsa! Menga gul, o'simlik, meva va daraxt rasmini yuboring." deb qaytar.
                     2. Agar rasmda gul, o'simlik, meva, sabzavot yoki daraxt bo'lsa, isPlantOrProduce = true qil:
                        - detectedSubject: o'zbek tilida aniq nomi (masalan: "Atirgul", "Pomidor ko'chati", "Olma daraxti bargi").
                        - category: Gul, O'simlik, Meva, Sabzavot yoki Daraxt dan biri.
                        - healthStatus: sog'lommi yoki kasallik/zararkunanda/o'g'it yetishmovchiligi bormi (o'zbek tilida qisqa).
                        - careAdvice: o'zbek tilida tushunarli maslahat — nima ekanligi, qanday parvarish qilish, sug'orish, o'g'itlash yoki kasallikka qarshi nima qilish kerakligi.
                        - recommendedCategory: agar mos kelsa quyidagilardan birini yoz: "O'g'itlar", "Urug'lar", "Ko'chatlar", "Sug'orish", "Texnika", aks holda bo'sh qoldir.
+                    JSON maydonlari: isPlantOrProduce (boolean), detectedSubject (string), category (string), healthStatus (string), careAdvice (string), recommendedCategory (string).
                 """.trimIndent()
 
                 val responseJsonText = withTimeout(60_000L) {
                     callGeminiVisionApi(apiKey = apiKey, base64Jpeg = base64Jpeg, prompt = promptText)
                 }
 
-                val json = JSONObject(responseJsonText)
+                val cleanJson = extractJsonObjectString(responseJsonText)
+                val json = JSONObject(cleanJson)
                 val isPlant = json.optBoolean("isPlantOrProduce", false)
                 val detected = json.optString("detectedSubject", "").trim()
                 val category = json.optString("category", if (isPlant) "O'simlik" else "Boshqa").trim()
@@ -140,6 +142,81 @@ class PlantScannerViewModel : ViewModel() {
         base64Jpeg: String,
         prompt: String
     ): String = withContext(Dispatchers.IO) {
+        val candidateQueue = ArrayDeque(
+            listOf(
+                "gemini-3.8-flash",
+                "gemini-2.5-flash",
+                "gemini-2.0-flash"
+            )
+        )
+        val attemptedModels = mutableSetOf<String>()
+        var lastError: IllegalStateException? = null
+
+        while (candidateQueue.isNotEmpty()) {
+            val modelId = candidateQueue.removeFirst().removePrefix("models/").trim()
+            if (modelId.isBlank() || !attemptedModels.add(modelId)) continue
+
+            val result = executeGenerateContent(
+                modelId = modelId,
+                apiKey = apiKey,
+                base64Jpeg = base64Jpeg,
+                prompt = prompt,
+                includeSchema = true
+            )
+            if (result.isSuccess) {
+                return@withContext result.getOrThrow()
+            }
+
+            val err = result.exceptionOrNull()
+            val errMsg = err?.message.orEmpty()
+            Log.w(TAG, "Model $modelId failed: $errMsg")
+
+            // If responseSchema caused a 400 error on this model, retry same model without schema
+            if (errMsg.contains("schema", ignoreCase = true) ||
+                errMsg.contains("generationConfig", ignoreCase = true)
+            ) {
+                val retryNoSchema = executeGenerateContent(
+                    modelId = modelId,
+                    apiKey = apiKey,
+                    base64Jpeg = base64Jpeg,
+                    prompt = prompt,
+                    includeSchema = false
+                )
+                if (retryNoSchema.isSuccess) {
+                    return@withContext retryNoSchema.getOrThrow()
+                }
+            }
+
+            // If API explicitly suggests a newer model (e.g. "use models/gemini-3.8-flash"), enqueue it next
+            val suggested = Regex("""use\s+models/([a-zA-Z0-9._-]+)""", RegexOption.IGNORE_CASE)
+                .find(errMsg)
+                ?.groupValues
+                ?.getOrNull(1)
+            if (!suggested.isNullOrBlank() && suggested !in attemptedModels) {
+                candidateQueue.addFirst(suggested)
+            }
+
+            val isModelUnavailable = errMsg.contains("no longer available", ignoreCase = true) ||
+                errMsg.contains("not found", ignoreCase = true) ||
+                errMsg.contains("not supported", ignoreCase = true) ||
+                errMsg.contains("deprecated", ignoreCase = true)
+
+            lastError = IllegalStateException(mapFriendlyErrorMessage(errMsg))
+            if (!isModelUnavailable) {
+                throw lastError
+            }
+        }
+
+        throw (lastError ?: IllegalStateException("AI modeliga ulanib bo'lmadi. API kalitini tekshiring."))
+    }
+
+    private fun executeGenerateContent(
+        modelId: String,
+        apiKey: String,
+        base64Jpeg: String,
+        prompt: String,
+        includeSchema: Boolean
+    ): Result<String> {
         val schema = JSONObject().apply {
             put("type", "OBJECT")
             put(
@@ -164,6 +241,12 @@ class PlantScannerViewModel : ViewModel() {
             )
         }
 
+        val generationConfig = JSONObject().put("responseMimeType", "application/json").apply {
+            if (includeSchema) {
+                put("responseSchema", schema)
+            }
+        }
+
         val requestPayload = JSONObject().apply {
             put(
                 "contents",
@@ -185,44 +268,71 @@ class PlantScannerViewModel : ViewModel() {
                     }
                 )
             )
-            put(
-                "generationConfig",
-                JSONObject()
-                    .put("responseMimeType", "application/json")
-                    .put("responseSchema", schema)
-            )
+            put("generationConfig", generationConfig)
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
         val body = requestPayload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder()
             .url(url)
             .post(body)
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val apiMsg = runCatching {
-                    JSONObject(rawBody).optJSONObject("error")?.optString("message")
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                throw IllegalStateException(
-                    apiMsg ?: "Gemini API xatosi (${response.code}). API kalitini tekshiring."
-                )
+        return try {
+            httpClient.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val apiMsg = runCatching {
+                        JSONObject(rawBody).optJSONObject("error")?.optString("message")
+                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                    return Result.failure(
+                        IllegalStateException(
+                            apiMsg ?: "Gemini API xatosi (${response.code})."
+                        )
+                    )
+                }
+                val root = JSONObject(rawBody)
+                val text = root.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text")
+                    .orEmpty()
+                if (text.isBlank()) {
+                    Result.failure(IllegalStateException("AI javobi bo'sh qaytdi. Qayta urinib ko'ring."))
+                } else {
+                    Result.success(text)
+                }
             }
-            val root = JSONObject(rawBody)
-            val text = root.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text")
-                .orEmpty()
-            if (text.isBlank()) {
-                throw IllegalStateException("AI javobi bo'sh qaytdi. Qayta urinib ko'ring.")
-            }
-            text
+        } catch (e: Exception) {
+            Result.failure(e)
         }
+    }
+
+    private fun mapFriendlyErrorMessage(raw: String): String {
+        return when {
+            raw.contains("API key not valid", ignoreCase = true) ||
+                raw.contains("API_KEY_INVALID", ignoreCase = true) ||
+                raw.contains("403") || raw.contains("401") ->
+                "Gemini API kaliti yaroqsiz yoki ruxsati yo'q. Google AI Studio'dan yangi API kalit olib, Secrets bo'limidagi GEMINI_API_KEY ni yangilang."
+            raw.contains("429") || raw.contains("quota", ignoreCase = true) || raw.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ->
+                "Gemini API so'rov limiti tugagan (429). Biroz kutib qayta urinib ko'ring yoki API kalitingiz limitini tekshiring."
+            else -> raw.ifBlank { "Rasmni tahlil qilishda xatolik yuz berdi." }
+        }
+    }
+
+    private fun extractJsonObjectString(raw: String): String {
+        val trimmed = raw.trim()
+        val unfenced = trimmed
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = unfenced.indexOf('{')
+        val end = unfenced.lastIndexOf('}')
+        return if (start >= 0 && end > start) unfenced.substring(start, end + 1) else unfenced
     }
 
     private fun scaleDownBitmap(source: Bitmap, maxDim: Int): Bitmap {

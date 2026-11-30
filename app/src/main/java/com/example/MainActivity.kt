@@ -152,13 +152,16 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(isFirebaseReady) {
                 localRepo.ensureDefaults()
                 if (isFirebaseReady && Firebase.auth.currentUser == null) {
-                    attemptAutoSignIn(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {},
-                        onUnauthenticated = {},
-                        scope = scope
-                    )
+                    val pending = Firebase.auth.pendingAuthResult
+                    if (pending == null) {
+                        attemptAutoSignIn(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {},
+                            onUnauthenticated = {},
+                            scope = scope
+                        )
+                    }
                 }
             }
 

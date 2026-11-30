@@ -21,8 +21,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,11 +41,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Visibility
@@ -83,12 +86,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.AppConfigEntity
 import com.example.ui.auth.onGoogleSignInClicked
+import com.example.ui.auth.signInWithGoogleBrowserFlow
 import com.example.ui.components.Tactile3DCard
 import com.example.ui.theme.AgroCoral
 import com.example.ui.theme.AgroEmerald
@@ -196,6 +201,22 @@ fun GoogleAuthScreen(
             scope = scope,
             onAuthCancelled = {
                 isLoading = false
+            }
+        )
+    }
+
+    fun launchGoogleBrowserFlow() {
+        errorMessage = null
+        isLoading = true
+        signInWithGoogleBrowserFlow(
+            context = context,
+            onAuthSuccess = {
+                isLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
             }
         )
     }
@@ -482,9 +503,10 @@ fun GoogleAuthScreen(
                                 onClick = { launchGoogleFlow() },
                                 enabled = !isLoading && !isSubmittingPhone,
                                 shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp)
+                                    .defaultMinSize(minHeight = 52.dp)
                                     .testTag("google_sign_in_btn")
                             ) {
                                 if (isLoading) {
@@ -495,17 +517,41 @@ fun GoogleAuthScreen(
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = Icons.Filled.Login,
+                                        imageVector = Icons.AutoMirrored.Filled.Login,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Google hisob orqali bulutga ulash",
+                                        text = "Google orqali kirish",
                                         style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                            }
+
+                            TextButton(
+                                onClick = { launchGoogleBrowserFlow() },
+                                enabled = !isLoading && !isSubmittingPhone,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("google_browser_sign_in_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInBrowser,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Brauzer orqali Google bilan kirish",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
