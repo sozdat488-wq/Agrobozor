@@ -1,14 +1,12 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,10 +19,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,12 +37,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Visibility
@@ -58,7 +52,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,18 +79,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.AppConfigEntity
-import com.example.ui.auth.onGoogleSignInClicked
-import com.example.ui.auth.signInWithGoogleBrowserFlow
+import com.example.ui.auth.sendVerificationCode
+import com.example.ui.auth.signInWithPhoneAuthCredential
 import com.example.ui.components.Tactile3DCard
 import com.example.ui.theme.AgroCoral
 import com.example.ui.theme.AgroEmerald
 import com.example.ui.theme.AgroEmeraldDark
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -113,19 +107,25 @@ fun GoogleAuthScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
     var isSubmittingPhone by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    // Foydalanuvchi ma'lumotlari
     var fullName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var adminSecret by remember { mutableStateOf("") }
     var showSecretField by remember { mutableStateOf(false) }
     var secretVisible by remember { mutableStateOf(false) }
     var topValidationError by remember { mutableStateOf<String?>(null) }
+
+    // SMS jarayoni uchun o'zgaruvchilar
+    var showOtpScreen by remember { mutableStateOf(false) }
+    var verificationId by remember { mutableStateOf<String?>(null) }
+    var otpCode by remember { mutableStateOf("") }
 
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -143,84 +143,99 @@ fun GoogleAuthScreen(
         ),
         label = "logo_scale"
     )
-    val cardAlpha by animateFloatAsState(
-        targetValue = if (entered) 1f else 0f,
-        animationSpec = tween(420),
-        label = "card_alpha"
-    )
-    val cardOffsetY by animateFloatAsState(
-        targetValue = if (entered) 0f else 28f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "card_offset"
-    )
 
-    fun validateAndEnter() {
+    // Telefon raqamini xalqaro formatga keltirish
+    fun formatPhoneNumber(input: String): String {
+        val digits = input.filter { it.isDigit() }
+        return if (digits.startsWith("998")) "+$digits" else "+998$digits"
+    }
+
+    // 1-qadam: Telefon raqamni tekshirish va SMS yuborish
+    fun validateAndSendSms() {
         val cleanName = fullName.trim()
-        val cleanPhone = phone.trim()
+        val cleanPhone = formatPhoneNumber(phone)
         val cleanSecret = adminSecret.trim()
+
         when {
-            cleanName.isEmpty() || cleanPhone.isEmpty() -> {
+            cleanName.isEmpty() || phone.trim().isEmpty() -> {
                 topValidationError = "Iltimos, ism va telefon raqamingizni to'liq kiriting!"
             }
             cleanName.length < 2 -> {
                 topValidationError = "Iltimos, ismingizni to'liq yozing (kamida 2 ta harf)."
             }
-            !isValidUzbekPhone(cleanPhone) -> {
-                topValidationError = "Telefon raqami formati noto'g'ri! Masalan: +998 90 123 45 67"
+            cleanPhone.length < 13 -> { // +998 va 9 ta raqam
+                topValidationError = "Telefon raqami formati noto'g'ri! Masalan: 90 123 45 67"
             }
             else -> {
                 topValidationError = null
-                isSubmittingPhone = true
-                scope.launch {
-                    val res = onPhoneRegister(cleanName, cleanPhone, cleanSecret)
-                    isSubmittingPhone = false
-                    res.onSuccess {
-                        onAuthSuccess()
-                    }.onFailure { err ->
-                        topValidationError = err.message ?: "Maxfiy admin kodi noto'g'ri!"
-                    }
+                isLoading = true
+                errorMessage = null
+
+                if (activity == null) {
+                    errorMessage = "Xatolik: Activity topilmadi."
+                    isLoading = false
+                    return
                 }
+
+                // SMS yuborish
+                sendVerificationCode(
+                    phoneNumber = cleanPhone,
+                    activity = activity,
+                    callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+                        override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                            // Avtomatik tasdiqlash (ba'zi qurilmalarda)
+                            signInWithPhoneAuthCredential(credential) { success ->
+                                isLoading = false
+                                if (success) onAuthSuccess()
+                                else errorMessage = "Tizimga kirishda xatolik."
+                            }
+                        }
+
+                        override fun onVerificationFailed(e: com.google.firebase.FirebaseException) {
+                            isLoading = false
+                            errorMessage = "SMS yuborishda xatolik: ${e.message}"
+                        }
+
+                        override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                            isLoading = false
+                            verificationId = id
+                            showOtpScreen = true // SMS oynasiga o'tish
+                        }
+                    }
+                )
             }
         }
     }
 
-    fun launchGoogleFlow() {
-        errorMessage = null
-        isLoading = true
-        onGoogleSignInClicked(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                isLoading = false
-                onAuthSuccess()
-            },
-            onAuthError = { msg ->
-                isLoading = false
-                errorMessage = msg
-            },
-            scope = scope,
-            onAuthCancelled = {
-                isLoading = false
+    // 2-qadam: SMS kodni tasdiqlash
+    fun verifyOtpCode() {
+        val id = verificationId
+        if (id == null) {
+            errorMessage = "Xatolik: Tasdiqlash kodi topilmadi."
+            return
+        }
+        if (otpCode.length < 6) {
+            topValidationError = "Iltimos, 6 xonali kodni to'liq kiriting."
+            return
+        }
+
+        isSubmittingPhone = true
+        val credential = PhoneAuthProvider.getCredential(id, otpCode)
+        signInWithPhoneAuthCredential(credential) { success ->
+            isSubmittingPhone = false
+            if (success) {
+                // Agar ism va admin kodi kerak bo'lsa, ularni bazaga saqlash
+                scope.launch {
+                    onPhoneRegister(fullName.trim(), formatPhoneNumber(phone), adminSecret.trim())
+                    onAuthSuccess()
+                }
+            } else {
+                topValidationError = "Kiritilgan kod noto'g'ri. Qaytadan urinib ko'ring."
             }
-        )
+        }
     }
 
-    fun launchGoogleBrowserFlow() {
-        errorMessage = null
-        isLoading = true
-        signInWithGoogleBrowserFlow(
-            context = context,
-            onAuthSuccess = {
-                isLoading = false
-                onAuthSuccess()
-            },
-            onAuthError = { msg ->
-                isLoading = false
-                errorMessage = msg
-            }
-        )
-    }
-
+    // Asosiy UI qurish
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -254,8 +269,9 @@ fun GoogleAuthScreen(
                 }
             }
 
+            // Xatolik banneri
             AnimatedVisibility(
-                visible = topValidationError != null,
+                visible = topValidationError != null || errorMessage != null,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
@@ -265,10 +281,9 @@ fun GoogleAuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, AgroCoral.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                        .testTag("auth_top_error_banner")
                 ) {
                     Text(
-                        text = topValidationError.orEmpty(),
+                        text = topValidationError ?: errorMessage ?: "",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.ExtraBold,
                         color = AgroCoral,
@@ -277,6 +292,7 @@ fun GoogleAuthScreen(
                 }
             }
 
+            // Logotip
             Box(
                 modifier = Modifier
                     .size(102.dp)
@@ -309,13 +325,7 @@ fun GoogleAuthScreen(
                 color = MaterialTheme.colorScheme.primary
             )
 
-            Text(
-                text = "Tezkor kirish uchun ismingiz va telefon raqamingizni yozing. Buyurtmalaringizda bu ma'lumotlar adminga darhol boradi.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
+            // Asosiy karta
             AnimatedVisibility(
                 visible = entered,
                 enter = fadeIn(tween(380)) + slideInVertically(initialOffsetY = { 32 })
@@ -323,10 +333,7 @@ fun GoogleAuthScreen(
                 Tactile3DCard(
                     cornerRadius = 26.dp,
                     elevation = 10.dp,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = cardAlpha
-                        translationY = cardOffsetY
-                    }
+                    modifier = Modifier
                 ) {
                     Column(
                         modifier = Modifier
@@ -334,225 +341,172 @@ fun GoogleAuthScreen(
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "Tezkor ro'yxatdan o'tish",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        OutlinedTextField(
-                            value = fullName,
-                            onValueChange = {
-                                fullName = it
-                                if (topValidationError != null) topValidationError = null
-                            },
-                            label = { Text("Ism va familiyangiz") },
-                            placeholder = { Text("Masalan: Sardorbek Alimov") },
-                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_name_input")
-                        )
-
-                        OutlinedTextField(
-                            value = phone,
-                            onValueChange = {
-                                phone = it
-                                if (topValidationError != null) topValidationError = null
-                            },
-                            label = { Text("Telefon raqamingiz") },
-                            placeholder = { Text("+998 90 123 45 67") },
-                            leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_phone_input")
-                        )
-
-                        TextButton(
-                            onClick = { showSecretField = !showSecretField },
-                            modifier = Modifier
-                                .align(Alignment.Start)
-                                .testTag("toggle_admin_secret_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AdminPanelSettings,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                        if (showOtpScreen) {
+                            // ================= SMS KOD KIRITISH OYNASI =================
                             Text(
-                                text = if (showSecretField) "Admin maxfiy kodini yashirish" else "Direktor / Admin kodi bilan kirish",
-                                fontWeight = FontWeight.Bold
+                                text = "SMS kodni kiriting",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
                             )
-                        }
+                            Text(
+                                text = "Biz $phone raqamiga 6 xonali kod yubordik.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
 
-                        AnimatedVisibility(visible = showSecretField) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(
-                                    value = adminSecret,
-                                    onValueChange = {
-                                        adminSecret = it
-                                        if (topValidationError != null) topValidationError = null
-                                    },
-                                    label = { Text("Maxfiy admin kodi (ixtiyoriy)") },
-                                    placeholder = { Text("Direktor maxfiy kodi") },
-                                    leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
-                                    trailingIcon = {
-                                        IconButton(onClick = { secretVisible = !secretVisible }) {
-                                            Icon(
-                                                imageVector = if (secretVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                                contentDescription = "Kodni ko'rsatish"
-                                            )
-                                        }
-                                    },
-                                    visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("auth_admin_secret_input")
-                                )
-                                val hasEnvAdminCode = BuildConfig.ADMIN_ACCESS_CODE.isNotBlank() &&
-                                    BuildConfig.ADMIN_ACCESS_CODE.trim() != "ADMIN_ACCESS_CODE_DEFAULT_VALUE"
-                                if (!hasEnvAdminCode && config.adminPasscodeHash.isBlank()) {
-                                    Text(
-                                        text = "Birinchi marta kirishda bu maydonga o'zingiz xohlagan kamida 4 belgili maxfiy admin kodini o'rnatishingiz mumkin.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+                            OutlinedTextField(
+                                value = otpCode,
+                                onValueChange = { if (it.length <= 6) otpCode = it },
+                                label = { Text("SMS kod") },
+                                placeholder = { Text("123456") },
+                                leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
-                        Button(
-                            onClick = { validateAndEnter() },
-                            enabled = !isLoading && !isSubmittingPhone,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("phone_register_enter_btn")
-                        ) {
-                            if (isSubmittingPhone) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = "Ilovaga kirish",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
-                        FeatureBullet(
-                            icon = Icons.Filled.CameraAlt,
-                            title = "AI O'simlik shifokori",
-                            subtitle = "Rasmga oling — kasallik va parvarishni bir zumda aniqlaydi"
-                        )
-                        FeatureBullet(
-                            icon = Icons.Filled.CloudDone,
-                            title = "Onlayn katalog va buyurtmalar",
-                            subtitle = "Buyurtmangiz ism va telefon raqamingiz bilan adminga boradi"
-                        )
-                        FeatureBullet(
-                            icon = Icons.Filled.AdminPanelSettings,
-                            title = "Direktor paneli (Maxfiy kod)",
-                            subtitle = "Admin kodi kiritilganda mahsulot va buyurtmalar boshqaruvi ochiladi"
-                        )
-
-                        if (isFirebaseAvailable) {
-                            AnimatedVisibility(visible = errorMessage != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = AgroCoral.copy(alpha = 0.12f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = errorMessage.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AgroCoral,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = { launchGoogleFlow() },
-                                enabled = !isLoading && !isSubmittingPhone,
+                            Button(
+                                onClick = { verifyOtpCode() },
+                                enabled = !isSubmittingPhone,
                                 shape = RoundedCornerShape(16.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 52.dp)
-                                    .testTag("google_sign_in_btn")
+                                    .height(54.dp)
                             ) {
-                                if (isLoading) {
-                                    CircularProgressIndicator(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                if (isSubmittingPhone) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
                                 } else {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Login,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Google orqali kirish",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Text("Tasdiqlash", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                                 }
                             }
 
                             TextButton(
-                                onClick = { launchGoogleBrowserFlow() },
-                                enabled = !isLoading && !isSubmittingPhone,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("google_browser_sign_in_btn")
+                                onClick = { showOtpScreen = false },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.OpenInBrowser,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Text("Orqaga qaytish")
+                            }
+
+                        } else {
+                            // ================= TELEFON RAQAM KIRITISH OYNASI =================
+                            Text(
+                                text = "Tezkor ro'yxatdan o'tish",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            OutlinedTextField(
+                                value = fullName,
+                                onValueChange = {
+                                    fullName = it
+                                    topValidationError = null
+                                },
+                                label = { Text("Ism va familiyangiz") },
+                                placeholder = { Text("Masalan: Sardorbek Alimov") },
+                                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            OutlinedTextField(
+                                value = phone,
+                                onValueChange = {
+                                    phone = it
+                                    topValidationError = null
+                                },
+                                label = { Text("Telefon raqamingiz") },
+                                placeholder = { Text("90 123 45 67") },
+                                leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            TextButton(
+                                onClick = { showSecretField = !showSecretField },
+                                modifier = Modifier.align(Alignment.Start)
+                            ) {
+                                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Brauzer orqali Google bilan kirish",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = if (showSecretField) "Admin maxfiy kodini yashirish" else "Direktor / Admin kodi bilan kirish",
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
+
+                            AnimatedVisibility(visible = showSecretField) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(
+                                        value = adminSecret,
+                                        onValueChange = {
+                                            adminSecret = it
+                                            topValidationError = null
+                                        },
+                                        label = { Text("Maxfiy admin kodi (ixtiyoriy)") },
+                                        leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                                        trailingIcon = {
+                                            IconButton(onClick = { secretVisible = !secretVisible }) {
+                                                Icon(
+                                                    imageVector = if (secretVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                    contentDescription = "Kodni ko'rsatish"
+                                                )
+                                            }
+                                        },
+                                        visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { validateAndSendSms() },
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+                                } else {
+                                    Text("Kod yuborish", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
+                                }
+                            }
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                            FeatureBullet(
+                                icon = Icons.Filled.CameraAlt,
+                                title = "AI O'simlik shifokori",
+                                subtitle = "Rasmga oling — kasallik va parvarishni bir zumda aniqlaydi"
+                            )
+                            FeatureBullet(
+                                icon = Icons.Filled.CloudDone,
+                                title = "Onlayn katalog va buyurtmalar",
+                                subtitle = "Buyurtmangiz ism va telefon raqamingiz bilan adminga boradi"
+                            )
+                            FeatureBullet(
+                                icon = Icons.Filled.AdminPanelSettings,
+                                title = "Direktor paneli (Maxfiy kod)",
+                                subtitle = "Admin kodi kiritilganda mahsulot va buyurtmalar boshqaruvi ochiladi"
+                            )
                         }
                     }
                 }
