@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
@@ -80,6 +81,7 @@ import com.example.data.local.AppConfigEntity
 import com.example.data.remote.FirestoreRepository
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.authStateFlow
+import com.example.ui.auth.configureAppCheck
 import com.example.ui.auth.signOutFirebase
 import com.example.ui.screens.CartScreen
 import com.example.ui.screens.CatalogScreen
@@ -116,8 +118,50 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val isFirebaseReady = configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
+            if (!isFirebaseReady) {
+                AgroBozorTheme(darkTheme = isSystemInDarkTheme()) {
+                    Scaffold(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = WindowInsets.safeDrawing
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.errorContainer
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "AligarAgroVet",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        text = "Firebase sozlanmagan (google-services.json fayli APK ichida topilmadi). GitHub Repository Secrets bo'limida GOOGLE_SERVICES_JSON to'g'ri saqlanganini tekshirib, APK'ni qayta yig'ing.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                return@setContent
+            }
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
             val dao = remember(context) { AgroDatabase.getInstance(context.applicationContext).agroDao() }
@@ -712,7 +756,8 @@ private fun AgroVetBozorApp(
             )
 
             AgroOverlay.PlantScanner -> PlantScannerOverlay(
-                onBack = viewModel::closeOverlay
+                onBack = viewModel::closeOverlay,
+                onSelectCategory = { cat -> viewModel.selectCategory(cat, openCatalog = true) }
             )
 
             AgroOverlay.SellerRegistration -> SellerRegistrationOverlay(
