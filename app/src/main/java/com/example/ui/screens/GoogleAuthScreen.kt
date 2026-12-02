@@ -37,10 +37,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Visibility
@@ -52,6 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -79,11 +82,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.AppConfigEntity
+import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.sendVerificationCode
+import com.example.ui.auth.signInWithGoogleBrowserFlow
 import com.example.ui.auth.signInWithPhoneAuthCredential
 import com.example.ui.components.Tactile3DCard
 import com.example.ui.theme.AgroCoral
@@ -109,6 +116,7 @@ fun GoogleAuthScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
     var isSubmittingPhone by remember { mutableStateOf(false) }
@@ -144,13 +152,11 @@ fun GoogleAuthScreen(
         label = "logo_scale"
     )
 
-    // Telefon raqamini xalqaro formatga keltirish
     fun formatPhoneNumber(input: String): String {
         val digits = input.filter { it.isDigit() }
         return if (digits.startsWith("998")) "+$digits" else "+998$digits"
     }
 
-    // 1-qadam: Telefon raqamni tekshirish va SMS yuborish
     fun validateAndSendSms() {
         val cleanName = fullName.trim()
         val cleanPhone = formatPhoneNumber(phone)
@@ -163,7 +169,7 @@ fun GoogleAuthScreen(
             cleanName.length < 2 -> {
                 topValidationError = "Iltimos, ismingizni to'liq yozing (kamida 2 ta harf)."
             }
-            cleanPhone.length < 13 -> { // +998 va 9 ta raqam
+            cleanPhone.length < 13 -> {
                 topValidationError = "Telefon raqami formati noto'g'ri! Masalan: 90 123 45 67"
             }
             else -> {
@@ -177,13 +183,11 @@ fun GoogleAuthScreen(
                     return
                 }
 
-                // SMS yuborish
                 sendVerificationCode(
                     phoneNumber = cleanPhone,
                     activity = activity,
                     callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
                         override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                            // Avtomatik tasdiqlash (ba'zi qurilmalarda)
                             signInWithPhoneAuthCredential(credential) { success ->
                                 isLoading = false
                                 if (success) onAuthSuccess()
@@ -199,7 +203,7 @@ fun GoogleAuthScreen(
                         override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
                             isLoading = false
                             verificationId = id
-                            showOtpScreen = true // SMS oynasiga o'tish
+                            showOtpScreen = true
                         }
                     }
                 )
@@ -207,7 +211,6 @@ fun GoogleAuthScreen(
         }
     }
 
-    // 2-qadam: SMS kodni tasdiqlash
     fun verifyOtpCode() {
         val id = verificationId
         if (id == null) {
@@ -224,7 +227,6 @@ fun GoogleAuthScreen(
         signInWithPhoneAuthCredential(credential) { success ->
             isSubmittingPhone = false
             if (success) {
-                // Agar ism va admin kodi kerak bo'lsa, ularni bazaga saqlash
                 scope.launch {
                     onPhoneRegister(fullName.trim(), formatPhoneNumber(phone), adminSecret.trim())
                     onAuthSuccess()
@@ -235,7 +237,43 @@ fun GoogleAuthScreen(
         }
     }
 
-    // Asosiy UI qurish
+    fun launchGoogleFlow() {
+        errorMessage = null
+        isLoading = true
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
+            },
+            scope = scope,
+            onAuthCancelled = {
+                isLoading = false
+            }
+        )
+    }
+
+    fun launchGoogleBrowserFlow() {
+        errorMessage = null
+        isLoading = true
+        signInWithGoogleBrowserFlow(
+            context = context,
+            onAuthSuccess = {
+                isLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
+            }
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -269,7 +307,6 @@ fun GoogleAuthScreen(
                 }
             }
 
-            // Xatolik banneri
             AnimatedVisibility(
                 visible = topValidationError != null || errorMessage != null,
                 enter = fadeIn() + expandVertically(),
@@ -292,7 +329,6 @@ fun GoogleAuthScreen(
                 }
             }
 
-            // Logotip
             Box(
                 modifier = Modifier
                     .size(102.dp)
@@ -325,7 +361,6 @@ fun GoogleAuthScreen(
                 color = MaterialTheme.colorScheme.primary
             )
 
-            // Asosiy karta
             AnimatedVisibility(
                 visible = entered,
                 enter = fadeIn(tween(380)) + slideInVertically(initialOffsetY = { 32 })
@@ -342,7 +377,7 @@ fun GoogleAuthScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (showOtpScreen) {
-                            // ================= SMS KOD KIRITISH OYNASI =================
+                            // SMS KOD KIRITISH OYNASI
                             Text(
                                 text = "SMS kodni kiriting",
                                 style = MaterialTheme.typography.titleMedium,
@@ -393,7 +428,7 @@ fun GoogleAuthScreen(
                             }
 
                         } else {
-                            // ================= TELEFON RAQAM KIRITISH OYNASI =================
+                            // TELEFON RAQAM KIRITISH VA GOOGLE TUGMASI
                             Text(
                                 text = "Tezkor ro'yxatdan o'tish",
                                 style = MaterialTheme.typography.titleMedium,
@@ -487,6 +522,69 @@ fun GoogleAuthScreen(
                                     Text("Kod yuborish", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
+                                }
+                            }
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                            // GOOGLE TUGMALARI
+                            if (isFirebaseAvailable) {
+                                AnimatedVisibility(visible = errorMessage != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = AgroCoral.copy(alpha = 0.12f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = errorMessage.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AgroCoral,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = { launchGoogleFlow() },
+                                    enabled = !isLoading && !isSubmittingPhone,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                ) {
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    } else {
+                                        Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Google orqali kirish",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                TextButton(
+                                    onClick = { launchGoogleBrowserFlow() },
+                                    enabled = !isLoading && !isSubmittingPhone,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Brauzer orqali Google bilan kirish",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
