@@ -26,6 +26,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
 private const val TAG = "PlantScannerVM"
+private const val AI_MAX_DIM = 1600               // rasmning eng uzun tomoni (px)
+private const val AI_MAX_UPLOAD_BYTES = 1_500_000 // yuboriladigan JPEG ~1.5 MB dan oshmasin
+private const val AI_TOTAL_TIMEOUT_MS = 180_000L  // butun tahlil uchun 3 daqiqa
 
 data class PlantDiagnosisResult(
     val isPlantOrProduce: Boolean,
@@ -46,9 +49,9 @@ sealed interface PlantScannerUiState {
 class PlantScannerViewModel : ViewModel() {
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(90, TimeUnit.SECONDS)
         .build()
 
     private val _uiState = MutableStateFlow<PlantScannerUiState>(PlantScannerUiState.Idle)
@@ -73,10 +76,7 @@ class PlantScannerViewModel : ViewModel() {
             _uiState.value = PlantScannerUiState.Loading
             try {
                 val base64Jpeg = withContext(Dispatchers.Default) {
-                    val prepared = scaleDownBitmap(bitmap, maxDim = 1024)
-                    val out = ByteArrayOutputStream()
-                    prepared.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    prepareJpegBase64(bitmap)
                 }
 
                 val promptText = """
@@ -92,7 +92,7 @@ class PlantScannerViewModel : ViewModel() {
                     JSON maydonlari: isPlantOrProduce (boolean), detectedSubject (string), category (string), healthStatus (string), careAdvice (string), recommendedCategory (string).
                 """.trimIndent()
 
-                val responseJsonText = withTimeout(60_000L) {
+                val responseJsonText = withTimeout(AI_TOTAL_TIMEOUT_MS) {
                     callGeminiVisionApi(apiKey = apiKey, base64Jpeg = base64Jpeg, prompt = promptText)
                 }
 
@@ -124,7 +124,7 @@ class PlantScannerViewModel : ViewModel() {
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Plant analysis timed out", e)
                 _uiState.value = PlantScannerUiState.Error(
-                    "Tahlil vaqti tugadi (60 soniya). Internetni tekshirib qayta urinib ko'ring."
+                    "Tahlil vaqti tugadi (3 daqiqa). Internetni tekshirib qayta urinib ko'ring."
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -333,6 +333,29 @@ class PlantScannerViewModel : ViewModel() {
         val start = unfenced.indexOf('{')
         val end = unfenced.lastIndexOf('}')
         return if (start >= 0 && end > start) unfenced.substring(start, end + 1) else unfenced
+    }
+
+    /** Rasmni ~1.5 MB gacha siqadi: avval sifatni, keyin o'lchamni kamaytiradi. */
+    private fun prepareJpegBase64(bitmap: Bitmap): String {
+        var dim = AI_MAX_DIM
+        var quality = 85
+        var bytes: ByteArray
+        while (true) {
+            val prepared = scaleDownBitmap(bitmap, dim)
+            val out = ByteArrayOutputStream()
+            prepared.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            bytes = out.toByteArray()
+            if (bytes.size <= AI_MAX_UPLOAD_BYTES) break
+            if (quality > 60) {
+                quality -= 10
+            } else if (dim > 800) {
+                dim = (dim * 0.8f).toInt()
+            } else {
+                break
+            }
+        }
+        Log.d(TAG, "AI upload size: ${bytes.size / 1024} KB")
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
     }
 
     private fun scaleDownBitmap(source: Bitmap, maxDim: Int): Bitmap {
