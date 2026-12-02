@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
@@ -40,6 +41,57 @@ object ImageCodec {
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
             } ?: return@runCatching null
             compressBitmapToDataUriInternal(decoded, maxDim)
+        }.getOrNull()
+    }
+
+    /**
+     * AI tahlil uchun galereyadagi/kameradagi rasmni xotirani tejab o'qiydi (inSampleSize)
+     * va EXIF bo'yicha to'g'ri aylantiradi. Katta (5-10 MB) rasmlarda ham OOM/sekinlik bo'lmaydi.
+     */
+    suspend fun decodeUriForAi(
+        context: Context,
+        uri: Uri,
+        maxDim: Int = 1600
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+
+            var inSample = 1
+            val longest = max(bounds.outWidth, bounds.outHeight)
+            while (longest / (inSample * 2) >= maxDim) inSample *= 2
+
+            val opts = BitmapFactory.Options().apply { inSampleSize = inSample }
+            val decoded = resolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            } ?: return@runCatching null
+
+            val degrees = runCatching {
+                resolver.openInputStream(uri)?.use { stream ->
+                    when (
+                        ExifInterface(stream).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL
+                        )
+                    ) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } ?: 0f
+            }.getOrDefault(0f)
+
+            if (degrees == 0f) {
+                decoded
+            } else {
+                Bitmap.createBitmap(
+                    decoded, 0, 0, decoded.width, decoded.height,
+                    Matrix().apply { postRotate(degrees) }, true
+                )
+            }
         }.getOrNull()
     }
 
