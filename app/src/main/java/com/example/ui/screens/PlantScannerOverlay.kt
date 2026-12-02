@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -55,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.AgroCategory
@@ -81,9 +84,11 @@ import com.example.ui.theme.AgroGoldDark
 import com.example.ui.theme.AgroGoldSoft
 import com.example.ui.viewmodel.PlantScannerUiState
 import com.example.ui.viewmodel.PlantScannerViewModel
+import com.example.util.ImageCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,11 +112,36 @@ fun PlantScannerOverlay(
         scannerViewModel.analyzeImage(bitmap)
     }
 
+    // To'liq sifatli kamera surati uchun vaqtinchalik fayl manzili (FileProvider orqali)
+    var pendingPhotoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
-    ) { bitmap ->
-        if (bitmap != null) {
-            handleCapturedBitmap(bitmap)
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingPhotoUri
+        if (success && uri != null) {
+            scope.launch {
+                val bmp = ImageCodec.decodeUriForAi(context, uri)
+                if (bmp != null) {
+                    handleCapturedBitmap(bmp)
+                }
+            }
+        }
+    }
+
+    fun launchCamera() {
+        runCatching {
+            val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+            val file = File.createTempFile("scan_", ".jpg", dir)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            pendingPhotoUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            permissionMessage = "Kamerani ochib bo'lmadi. Galereyadan rasm tanlab ko'ring."
         }
     }
 
@@ -120,7 +150,7 @@ fun PlantScannerOverlay(
     ) { granted ->
         if (granted) {
             permissionMessage = null
-            cameraLauncher.launch(null)
+            launchCamera()
         } else {
             permissionMessage = "Kamera orqali o'simlikni suratga olish uchun kamera ruxsati kerak. Galereyadan ham rasm tanlashingiz mumkin."
         }
@@ -131,13 +161,7 @@ fun PlantScannerOverlay(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val bmp = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            BitmapFactory.decodeStream(stream)
-                        }
-                    }.getOrNull()
-                }
+                val bmp = ImageCodec.decodeUriForAi(context, uri)
                 if (bmp != null) {
                     handleCapturedBitmap(bmp)
                 }
@@ -151,7 +175,7 @@ fun PlantScannerOverlay(
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            cameraLauncher.launch(null)
+            launchCamera()
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
