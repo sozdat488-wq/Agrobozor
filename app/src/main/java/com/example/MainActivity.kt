@@ -78,6 +78,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -86,8 +87,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.local.AgroDatabase
 import com.example.data.local.AgroRepository
 import com.example.data.remote.FirestoreRepository
+import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.authStateFlow
 import com.example.ui.auth.configureAppCheck
+import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutFirebase
 import com.example.ui.screens.CartScreen
 import com.example.ui.screens.CatalogScreen
@@ -144,8 +147,22 @@ class MainActivity : ComponentActivity() {
                 initialValue = if (isFirebaseReady) Firebase.auth.currentUser else null
             )
 
+            val credentialManager = remember(context) { CredentialManager.create(context) }
+
             LaunchedEffect(isFirebaseReady) {
                 localRepo.ensureDefaults()
+                if (isFirebaseReady && Firebase.auth.currentUser == null) {
+                    val pending = Firebase.auth.pendingAuthResult
+                    if (pending == null) {
+                        attemptAutoSignIn(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {},
+                            onUnauthenticated = {},
+                            scope = scope
+                        )
+                    }
+                }
             }
 
             AgroBozorTheme(darkTheme = isSystemInDarkTheme()) {
@@ -232,13 +249,37 @@ class MainActivity : ComponentActivity() {
                                     viewModel = viewModel,
                                     uiState = uiState,
                                     onLinkGoogleAccount = {
-                                        // Google ulash olib tashlandi
-                                        Toast.makeText(context, "Google ulash o'chirilgan", Toast.LENGTH_SHORT).show()
+                                        if (!isFirebaseReady) {
+                                            Toast.makeText(
+                                                context,
+                                                "Google ulash uchun GOOGLE_SERVICES_JSON hali sozlanmagan",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } else {
+                                            onGoogleSignInClicked(
+                                                context = context,
+                                                credentialManager = credentialManager,
+                                                onAuthSuccess = {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Google hisob muvaffaqiyatli ulandi!",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                },
+                                                onAuthError = { msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                },
+                                                scope = scope
+                                            )
+                                        }
                                     },
                                     onLogout = {
                                         scope.launch { localRepo.logoutPhoneSession() }
                                         if (isFirebaseReady) {
-                                            signOutFirebase()
+                                            signOutFirebase(
+                                                credentialManager = credentialManager,
+                                                scope = scope
+                                            )
                                         }
                                     }
                                 )
